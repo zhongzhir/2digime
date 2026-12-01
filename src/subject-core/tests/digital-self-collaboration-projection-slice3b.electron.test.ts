@@ -60,12 +60,7 @@ test('Slice 3B：数字之我只读投影真实协作并从同一 Talk 发起', 
     assert.deepEqual(hidden.items?.map((item) => item.recordId), before.items?.map((item) => item.recordId));
     await page.locator('#ds-capability-panel').evaluate((node) => node.removeAttribute('hidden'));
 
-    await page.locator('#btn-ds-start-collaboration').click();
-    await page.locator('#panel-chat').waitFor({ state: 'visible' });
-    assert.equal(await page.locator('#chat-input').inputValue(), '我想发起一项协作：');
-    assert.equal(await page.evaluate(`document.activeElement?.id === 'chat-input'`), true);
-
-    await page.locator('#nav-settings').click();
+    assert.equal(await page.locator('#btn-ds-start-collaboration').count(), 0);
     await page.screenshot({
       path: path.join(os.tmpdir(), 'digital-self-slice3b-collaboration.png'),
       fullPage: true,

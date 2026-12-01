@@ -67,6 +67,9 @@ input[type=checkbox], input[type=radio] { width: auto; flex: none; }
   border-radius: 16px;
   background: var(--panel);
 }
+#view-settings #ds-institution-card,
+#view-settings #ds-collaboration-card,
+#view-settings #ds-automation-card { grid-column: 1 / -1; }
 @media (max-width: 720px) {
   #view-settings .ds-capability-panel { grid-template-columns: minmax(0, 1fr); }
 }
@@ -76,6 +79,7 @@ input[type=checkbox], input[type=radio] { width: auto; flex: none; }
   }
 }
 .settings-card { padding: 28px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); min-width: 0; }
+#view-settings .my-core-card { min-height: 300px; }
 .settings-card h2 { margin: 0 0 8px; font-size: 18px; }
 .settings-card .muted { margin-top: 0; }
 .settings-card .field { margin: 18px 0; gap: 7px; }
@@ -93,6 +97,10 @@ input[type=checkbox], input[type=radio] { width: auto; flex: none; }
 .settings-optional input, .settings-optional textarea { max-width: 660px; }
 .settings-card .advanced-connection { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
 .settings-card .advanced-connection > summary { min-height: 34px; cursor: pointer; }
+.local-data-access { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
+.local-data-access > summary { min-height: 34px; cursor: pointer; font-weight: 600; }
+.local-data-access .collab-entry-list { margin-top: 12px; }
+.ds-verification-note { margin: 12px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--bg); }
 .coding-cap-item { border-radius: 10px; padding: 12px; background: var(--bg); }
 .connection-state { padding: 10px 12px; background: var(--bg); border-radius: 8px; }
 .connection-state.is-ok { background: var(--accent-soft); color: var(--accent); }

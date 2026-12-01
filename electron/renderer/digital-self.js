@@ -58,8 +58,6 @@
     setText('ds-identity-name', info.displayName || '我的数字之我');
     setText('ds-identity-username', '兔机米号：尚未开通');
     setText('ds-identity-bio', info.bio || '尚未设置个人简介。');
-    setText('ds-identity-phone', info.phone ? info.phone + ' · 未验证' : '未登记');
-    setText('ds-identity-email', info.email ? info.email + ' · 未验证' : '未登记');
     const avatar = $('ds-identity-avatar');
     const fallback = $('ds-identity-avatar-fallback');
     if (avatar && info.avatarDataUrl) {
@@ -91,8 +89,6 @@
     const values = {
       'ds-identity-display-input': info.displayName || '',
       'ds-identity-bio-input': info.bio || '',
-      'ds-identity-phone-input': info.phone || '',
-      'ds-identity-email-input': info.email || '',
     };
     for (const [id, value] of Object.entries(values)) {
       const input = $(id);
@@ -111,9 +107,11 @@
   }
 
   function renderInstitution(info) {
+    const card = $('ds-institution-card');
     const details = $('ds-institution-details');
     const disconnect = $('btn-ds-disconnect-institution');
     if (!info || !info.enabled || !info.institutionUserId) {
+      if (card) card.hidden = true;
       setText('ds-institution-account', '尚未连接机构服务');
       setText('ds-institution-verification', '连接机构账号与真实身份认证是两件事。');
       setText('ds-institution-metering', '连接后可在这里查看权益、服务、授权范围和有效期。');
@@ -122,6 +120,7 @@
       if (disconnect) disconnect.hidden = true;
       return;
     }
+    if (card) card.hidden = false;
     const overview = info.overview;
     setText('ds-institution-account', overview && overview.organization
       ? overview.organization.name
@@ -251,9 +250,11 @@
   }
 
   function renderCollaborations(items) {
+    const card = $('ds-collaboration-card');
     const list = $('ds-collaboration-list');
     const empty = $('ds-collaboration-empty');
     const rows = Array.isArray(items) ? items : [];
+    if (card) card.hidden = rows.length === 0;
     const attention = rows.filter(collaborationNeedsAttention).length;
     setText(
       'ds-collaboration-summary',
@@ -371,9 +372,11 @@
   }
 
   function renderAutomations(items) {
+    const card = $('ds-automation-card');
     const list = $('ds-automation-list');
     const empty = $('ds-automation-empty');
     const rows = Array.isArray(items) ? items : [];
+    if (card) card.hidden = rows.length === 0;
     const active = rows.filter((item) => item.lifecycle === 'active').length;
     const pending = rows.reduce(
       (count, item) => count + (
@@ -455,16 +458,13 @@
     setProjectionNotice('');
     const requests = [
       client.invoke('subject.getOverview', {}),
-      typeof client.listFilesystemGrants === 'function'
-        ? client.listFilesystemGrants()
-        : Promise.reject(new Error('filesystem grants unavailable')),
       typeof client.getInstitutionStatus === 'function'
         ? client.getInstitutionStatus()
         : Promise.reject(new Error('institution status unavailable')),
       client.invoke('collab.interact', { action: 'list' }),
       client.invoke('digitalSelf', { action: 'automationList' }),
     ];
-    const [identity, authorization, institution, collaboration, automation] = await Promise.allSettled(requests);
+    const [identity, institution, collaboration, automation] = await Promise.allSettled(requests);
 
     if (identity.status === 'fulfilled' && identity.value) {
       renderIdentity(identity.value);
@@ -472,39 +472,22 @@
     } else {
       setText('ds-identity-name', '暂时无法读取');
       setText('ds-identity-state', '本次未能确认本机主体状态');
-      setProjectionNotice('部分身份或授权信息暂时无法读取，请稍后重试。');
+      setProjectionNotice('部分身份信息暂时无法读取，请稍后重试。');
     }
 
     if (institution.status === 'fulfilled' && institution.value) {
       const info = institution.value;
       renderInstitution(info);
-      if (info.enabled && info.institutionUserId) {
-        setText('ds-institution-state', `已连接 ${info.organizationName || '机构账号'}；实名状态以机构返回为准`);
-        setText('ds-identity-detail', '机构连接不等于实名；认证状态以安全认证服务返回的结果为准。');
-      } else {
-        setText('ds-institution-state', '尚未认证');
-        setText('ds-identity-detail', '名字、头像和简介当前仅保存在本机；电话、邮箱和实名验证需接入安全认证服务，且默认不公开。');
+      setText('ds-institution-state', '尚未认证');
+    } else {
+      const card = $('ds-institution-card');
+      if (card && !card.hidden) {
+        setText('ds-institution-account', '机构连接状态暂时无法读取');
+        setText('ds-institution-verification', '读取失败不表示连接已断开。');
+        setText('ds-institution-privacy', '机构不能读取你的 Digital Self、私人对话、本地文件或长期记忆。');
+        setProjectionNotice('机构连接状态暂时无法读取，请稍后重试。');
       }
-    } else {
-      setText('ds-institution-account', '机构连接状态暂时无法读取');
-      setText('ds-institution-verification', '读取失败不表示连接已断开。');
-      setText('ds-institution-privacy', '机构不能读取你的 Digital Self、私人对话、本地文件或长期记忆。');
-      setText('ds-institution-state', '身份认证状态暂时无法读取');
-      setText('ds-identity-detail', '读取失败不表示未认证，请稍后重试。');
-      setProjectionNotice('部分身份或授权信息暂时无法读取，请稍后重试。');
-    }
-
-    if (authorization.status === 'fulfilled' && authorization.value && authorization.value.ok) {
-      const grants = Array.isArray(authorization.value.grants) ? authorization.value.grants : [];
-      setText('ds-authorization-count', grants.length ? `已授权 ${grants.length} 个文件夹` : '没有文件夹授权');
-      setText(
-        'ds-authorization-detail',
-        grants.length ? '这些文件夹可在设置中逐项撤销。' : '兔机米目前不能读取或修改你未授权的文件夹。',
-      );
-    } else {
-      setText('ds-authorization-count', '暂时无法读取');
-      setText('ds-authorization-detail', '读取失败不表示没有授权，请稍后重试。');
-      setProjectionNotice('部分身份或授权信息暂时无法读取，请稍后重试。');
+      setText('ds-institution-state', '尚未认证');
     }
 
     if (collaboration.status === 'fulfilled' && collaboration.value) {
@@ -516,7 +499,10 @@
       if (empty) empty.hidden = false;
       const list = $('ds-collaboration-list');
       if (list) list.textContent = '';
-      setProjectionNotice('部分身份、授权或协作信息暂时无法读取，请稍后重试。');
+      const card = $('ds-collaboration-card');
+      if (card && !card.hidden) {
+        setProjectionNotice('协作信息暂时无法读取，请稍后重试。');
+      }
     }
 
     if (automation.status === 'fulfilled' && automation.value) {
@@ -530,42 +516,11 @@
       }
       const list = $('ds-automation-list');
       if (list) list.textContent = '';
-      setProjectionNotice('部分身份、授权、协作或自动化信息暂时无法读取，请稍后重试。');
+      const card = $('ds-automation-card');
+      if (card && !card.hidden) {
+        setProjectionNotice('自动化信息暂时无法读取，请稍后重试。');
+      }
     }
-  }
-
-  function openTalkForCollaboration() {
-    const nav = $('nav-chat');
-    if (nav) nav.click();
-    window.setTimeout(() => {
-      const input = $('chat-input');
-      if (!input) return;
-      if (!String(input.value || '').trim()) input.value = '我想发起一项协作：';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      input.focus();
-      if (typeof input.setSelectionRange === 'function') {
-        const end = input.value.length;
-        input.setSelectionRange(end, end);
-      }
-    }, 0);
-  }
-
-  function openTalkForAutomation() {
-    const nav = $('nav-chat');
-    if (nav) nav.click();
-    window.setTimeout(() => {
-      const input = $('chat-input');
-      if (!input) return;
-      if (!String(input.value || '').trim()) {
-        input.value = '我想设置一项自动化：当已连接的机构发来……时，帮我……；每次先确认（或：无需每次确认，只生成本机成果）。';
-      }
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      input.focus();
-      if (typeof input.setSelectionRange === 'function') {
-        const end = input.value.length;
-        input.setSelectionRange(end, end);
-      }
-    }, 0);
   }
 
   function showTellForm(show) {
@@ -797,19 +752,27 @@
     const openLedger = $('btn-ds-open-ledger');
     const closeLedger = $('btn-ds-close-ledger');
     const search = $('ds-fact-search');
-    const openSettings = $('btn-ds-open-settings');
-    const startCollaboration = $('btn-ds-start-collaboration');
-    const startAutomation = $('btn-ds-start-automation');
     const disconnectInstitution = $('btn-ds-disconnect-institution');
     const editIdentity = $('btn-ds-edit-identity');
     const identityForm = $('ds-identity-form');
     const cancelIdentity = $('btn-ds-cancel-identity');
     const pickAvatar = $('btn-ds-pick-avatar');
+    const startVerification = $('btn-ds-start-verification');
     if (tellBtn) {
       tellBtn.addEventListener('click', () => showTellForm(true));
     }
     if (editIdentity) editIdentity.addEventListener('click', () => showIdentityForm(true));
     if (cancelIdentity) cancelIdentity.addEventListener('click', () => showIdentityForm(false));
+    if (startVerification) {
+      startVerification.addEventListener('click', () => {
+        const note = $('ds-verification-note');
+        if (!note) return;
+        const show = note.hidden;
+        note.hidden = !show;
+        startVerification.setAttribute('aria-expanded', show ? 'true' : 'false');
+        startVerification.textContent = show ? '收起说明' : '开始认证';
+      });
+    }
     if (pickAvatar) {
       pickAvatar.addEventListener('click', async () => {
         const client = api();
@@ -832,13 +795,11 @@
           const result = await invoke('identityUpdate', {
             displayName: value('ds-identity-display-input'),
             bio: value('ds-identity-bio-input'),
-            phone: value('ds-identity-phone-input'),
-            email: value('ds-identity-email-input'),
             ...(identityAvatarFilePath ? { avatarFilePath: identityAvatarFilePath } : {}),
           });
           renderIdentity(result && result.identity);
           showIdentityForm(false);
-          setProjectionNotice('个人资料已保存。联系方式仍为未验证状态。');
+          setProjectionNotice('网络身份已保存。');
         } catch (err) {
           setProjectionNotice(err && err.message ? String(err.message) : '个人身份没有保存成功。');
         } finally {
@@ -908,18 +869,6 @@
       search.addEventListener('input', () => {
         if (lastGroups) renderLedger(lastGroups, search.value);
       });
-    }
-    if (openSettings) {
-      openSettings.addEventListener('click', () => {
-        const nav = $('nav-settings');
-        if (nav) nav.click();
-      });
-    }
-    if (startCollaboration) {
-      startCollaboration.addEventListener('click', openTalkForCollaboration);
-    }
-    if (startAutomation) {
-      startAutomation.addEventListener('click', openTalkForAutomation);
     }
     if (disconnectInstitution) {
       disconnectInstitution.addEventListener('click', async () => {

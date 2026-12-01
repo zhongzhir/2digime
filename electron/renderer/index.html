@@ -106,21 +106,22 @@
       <section id="view-settings" class="view" hidden>
         <header class="page-heading">
           <h1>我的</h1>
-          <p class="page-lead">管理个人资料、身份认证、授权、连接与兔机米能力。</p>
+          <p class="page-lead">设置你的身份，并查看兔机米使用的 AI 能力与本机数据。</p>
           <button type="button" id="btn-settings-back">返回</button>
         </header>
         <div class="welcome-actions settings-panel">
-          <section id="my-profile-slot" class="my-profile-slot" aria-label="身份、授权与协作"></section>
-          <section class="settings-card settings-model">
+          <section id="my-profile-slot" class="my-profile-slot" aria-label="身份"></section>
+          <section class="settings-card settings-model my-core-card">
           <h2>AI 能力</h2>
-          <p class="muted">普通使用无需申请或填写 API Key。</p>
+          <p class="muted">普通使用无需配置。需要最新信息时，兔机米会自动联网查找。</p>
           <p id="ai-capability-state" class="connection-state" aria-live="polite">AI 能力：可用</p>
           <p id="ai-service-label" class="meta">服务：兔机米提供（推荐）</p>
-          <p id="ai-allowance-label" class="meta">免费试用额度：剩余 —</p>
+          <p id="ai-allowance-label" class="meta" hidden></p>
+          <p id="institution-status" class="connection-state" aria-live="polite" hidden></p>
 
           <details id="advanced-ai-capability" class="advanced-connection">
-            <summary>高级 AI 设置</summary>
-            <p class="muted tiny">适合开发者或希望自己承担模型费用的用户。普通使用可保持收起。</p>
+            <summary>更换 AI 服务</summary>
+            <p class="muted tiny">只有希望使用自己的 AI 服务时才需要打开。</p>
             <fieldset class="field">
               <legend>服务</legend>
               <label class="choice">
@@ -198,7 +199,7 @@
           </details>
           </section>
 
-          <section class="settings-card settings-search">
+          <section class="settings-card settings-search" hidden aria-hidden="true">
           <h2>联网发现</h2>
           <p class="muted">兔机米可以从公开网络查找最新信息和内容。搜索时只发送必要的搜索词，不会上传完整数字之我。</p>
           <label class="field settings-toggle">
@@ -248,10 +249,9 @@
           </details>
           </section>
 
-          <section class="settings-card settings-institution">
+          <section class="settings-card settings-institution" hidden aria-hidden="true">
           <h2>机构服务（演示）</h2>
           <p class="muted">由机构提供 AI 服务时使用。连接后无需自己填写上游密钥。</p>
-          <p id="institution-status" class="connection-state" aria-live="polite">机构服务：未连接</p>
           <label class="field">
             <span>演示用户</span>
             <select id="institution-user">
@@ -266,15 +266,17 @@
           <p id="institution-settings-status" class="status" aria-live="polite"></p>
           </section>
 
-          <section class="settings-card settings-local">
+          <section class="settings-card settings-local my-core-card">
           <h2>本机与数据</h2>
-          <p class="muted">密钥、连接和本机能力都保存在这台电脑。</p>
-          <h3 class="section-title">已授权的文件夹</h3>
-          <p class="muted tiny">兔机米只能在你允许的文件夹里读写文件。撤销后需要重新确认才会再访问。</p>
+          <p class="muted">你的资料、密钥和授权保存在本机。兔机米只会访问你明确允许的文件夹。</p>
+          <details class="local-data-access">
+          <summary>查看文件访问权限</summary>
+          <p class="muted tiny">可以逐项撤销；以后需要时，兔机米会重新征求你的同意。</p>
           <ul id="filesystem-grant-list" class="collab-entry-list"></ul>
-          <p id="filesystem-grant-empty" class="empty-hint">还没有授权任何文件夹。</p>
+          <p id="filesystem-grant-empty" class="empty-hint">目前没有文件夹访问权限。</p>
           <p id="filesystem-grant-status" class="status" aria-live="polite"></p>
-          <details class="settings-advanced" id="settings-advanced">
+          </details>
+          <details class="settings-advanced" id="settings-advanced" hidden aria-hidden="true">
           <summary>高级</summary>
           <p class="muted tiny">日常使用不必打开。</p>
           <details class="settings-card settings-optional" id="settings-optional-remote">
@@ -575,33 +577,25 @@
           </section>
           <aside id="ds-capability-panel" class="ds-capability-panel" aria-labelledby="ds-capability-title">
             <div class="ds-capability-heading">
-              <h2 id="ds-capability-title">身份、授权与协作</h2>
-              <p>这些内容决定你怎样被识别、怎样连接外部服务，以及兔机米可代表你做什么。</p>
+              <h2 id="ds-capability-title">身份</h2>
+              <p>网络身份用于被识别和连接；需要办理高信任业务时，再使用实名认证。</p>
             </div>
-            <section class="ds-capability-card" aria-labelledby="ds-identity-title">
+            <section class="ds-capability-card my-core-card" aria-labelledby="ds-identity-title">
               <div class="ds-identity-profile">
                 <div id="ds-identity-avatar-fallback" class="ds-identity-avatar" aria-hidden="true">我</div>
                 <img id="ds-identity-avatar" class="ds-identity-avatar" alt="个人头像" hidden />
                 <div>
-                  <h3 id="ds-identity-title">个人资料</h3>
+                  <h3 id="ds-identity-title">网络身份</h3>
                   <p id="ds-identity-name" class="ds-capability-value">正在读取…</p>
                   <p id="ds-identity-username" class="ds-capability-state">兔机米号：尚未开通</p>
                 </div>
               </div>
               <p id="ds-identity-bio" class="muted tiny">尚未设置个人简介。</p>
-              <dl class="ds-identity-details">
-                <div><dt>电话</dt><dd id="ds-identity-phone">未登记</dd></div>
-                <div><dt>邮箱</dt><dd id="ds-identity-email">未登记</dd></div>
-                <div><dt>实名</dt><dd id="ds-institution-state">尚未认证</dd></div>
-                <div><dt>支付</dt><dd>尚未接入</dd></div>
-              </dl>
-              <p id="ds-identity-detail" class="muted tiny">名字、头像和简介用于未来社交与协作；兔机米号将在安全账号服务接入后开通。电话、邮箱和实名状态默认不公开。</p>
-              <button type="button" id="btn-ds-edit-identity" class="ghost ds-capability-manage">编辑个人资料</button>
+              <p id="ds-identity-detail" class="muted tiny">网名和头像是你在兔机米网络中的公开身份。兔机米号开通后，其他人可用它找到并添加你。</p>
+              <button type="button" id="btn-ds-edit-identity" class="ghost ds-capability-manage">编辑网络身份</button>
               <form id="ds-identity-form" class="ds-identity-form" hidden>
-                <label class="field"><span>名字</span><input id="ds-identity-display-input" maxlength="40" placeholder="别人看到的名字，可以重复" required /></label>
-                <label class="field"><span>个人简介</span><textarea id="ds-identity-bio-input" maxlength="160" rows="2" placeholder="让未来的协作对象了解你"></textarea></label>
-                <label class="field"><span>电话</span><input id="ds-identity-phone-input" inputmode="tel" maxlength="24" /></label>
-                <label class="field"><span>邮箱</span><input id="ds-identity-email-input" inputmode="email" maxlength="120" /></label>
+                <label class="field"><span>网名</span><input id="ds-identity-display-input" maxlength="40" placeholder="别人看到的名字，可以重复" required /></label>
+                <label class="field"><span>个人简介</span><textarea id="ds-identity-bio-input" maxlength="160" rows="2" placeholder="简单介绍自己"></textarea></label>
                 <div class="row">
                   <button type="button" id="btn-ds-pick-avatar" class="ghost">选择头像</button>
                   <span id="ds-identity-avatar-choice" class="muted tiny"></span>
@@ -612,7 +606,14 @@
                 </div>
               </form>
             </section>
-            <section id="ds-institution-card" class="ds-capability-card" aria-labelledby="ds-institution-title">
+            <section class="ds-capability-card ds-verification-card my-core-card" aria-labelledby="ds-verification-title">
+              <h3 id="ds-verification-title">实名认证</h3>
+              <p id="ds-institution-state" class="ds-capability-value">尚未认证</p>
+              <p class="muted tiny">办理金融、电信等需要真实身份的业务时使用。认证信息默认不公开，也不会改变你的网名。</p>
+              <button type="button" id="btn-ds-start-verification" class="ghost ds-capability-manage" aria-expanded="false">开始认证</button>
+              <p id="ds-verification-note" class="ds-verification-note muted tiny" hidden>实名认证服务正在准备中。接入安全认证服务后，将从这里开始。</p>
+            </section>
+            <section id="ds-institution-card" class="ds-capability-card" aria-labelledby="ds-institution-title" hidden>
               <h3 id="ds-institution-title">机构与服务</h3>
               <p id="ds-institution-account" class="ds-capability-value">正在读取…</p>
               <p id="ds-institution-verification" class="ds-capability-state"></p>
@@ -626,27 +627,17 @@
               <p id="ds-institution-privacy" class="muted tiny"></p>
               <button type="button" id="btn-ds-disconnect-institution" class="ghost ds-capability-manage" hidden>撤销机构连接</button>
             </section>
-            <section class="ds-capability-card" aria-labelledby="ds-authorization-title">
-              <h3 id="ds-authorization-title">文件授权</h3>
-              <p id="ds-authorization-count" class="ds-capability-value">正在读取…</p>
-              <p id="ds-authorization-detail" class="muted tiny">授权可随时撤销。</p>
-            </section>
-            <button type="button" id="btn-ds-open-settings" class="ghost ds-capability-manage">管理文件授权与机构连接</button>
-            <section class="ds-capability-card" aria-labelledby="ds-collaboration-title">
+            <section id="ds-collaboration-card" class="ds-capability-card" aria-labelledby="ds-collaboration-title" hidden>
               <h3 id="ds-collaboration-title">协作</h3>
               <p id="ds-collaboration-summary" class="ds-capability-value">正在读取…</p>
               <ul id="ds-collaboration-list" class="ds-collaboration-list" aria-label="最近协作"></ul>
               <p id="ds-collaboration-empty" class="muted tiny" hidden>还没有协作记录。</p>
-              <button type="button" id="btn-ds-start-collaboration" class="ghost ds-capability-manage">发起协作</button>
-              <p class="muted tiny ds-collaboration-help">说清想与谁完成什么，兔机米会回到同一对话继续。</p>
             </section>
-            <section class="ds-capability-card" aria-labelledby="ds-automation-title">
+            <section id="ds-automation-card" class="ds-capability-card" aria-labelledby="ds-automation-title" hidden>
               <h3 id="ds-automation-title">自动化</h3>
               <p id="ds-automation-summary" class="ds-capability-value">正在读取…</p>
               <ul id="ds-automation-list" class="ds-collaboration-list" aria-label="我的自动化"></ul>
               <p id="ds-automation-empty" class="muted tiny" hidden>还没有自动化设置。</p>
-              <button type="button" id="btn-ds-start-automation" class="ghost ds-capability-manage">设置自动化</button>
-              <p class="muted tiny ds-collaboration-help">需要你决定时会停下来；确认后的结果回到同一对话。</p>
             </section>
             <p id="ds-capability-notice" class="meta" aria-live="polite"></p>
           </aside>

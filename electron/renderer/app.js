@@ -1356,20 +1356,21 @@
       els.aiAllowanceLabel.hidden = true;
       return;
     }
-    els.aiAllowanceLabel.hidden = false;
+    els.aiAllowanceLabel.hidden = true;
     try {
       const view = await api.getAiAllowance();
       if (view && view.ok) {
         const pct = Number(view.remainingPercent);
-        els.aiAllowanceLabel.textContent = Number.isFinite(pct)
-          ? `免费试用额度：剩余 ${pct}%`
-          : "免费试用额度：剩余 —";
+        if (Number.isFinite(pct)) {
+          els.aiAllowanceLabel.textContent = `免费试用额度：剩余 ${pct}%`;
+          els.aiAllowanceLabel.hidden = false;
+        }
         return;
       }
     } catch {
       /* ignore */
     }
-    els.aiAllowanceLabel.textContent = "免费试用额度：剩余 —";
+    els.aiAllowanceLabel.textContent = "";
   }
 
   function syncWebDiscoveryUi() {
@@ -6726,11 +6727,13 @@
     const org = (info && info.organizationName) || defaultOrg;
     const user = (info && info.institutionUserId) || "";
     if (enabled && user) {
-      els.institutionStatus.textContent = `机构服务：已连接 · ${org} · ${user}`;
+      els.institutionStatus.hidden = false;
+      els.institutionStatus.textContent = `AI 服务由 ${org} 提供`;
       els.institutionStatus.classList.add("is-ok");
       els.institutionStatus.classList.remove("is-error");
     } else {
-      els.institutionStatus.textContent = "机构服务：未连接";
+      els.institutionStatus.hidden = true;
+      els.institutionStatus.textContent = "";
       els.institutionStatus.classList.remove("is-ok", "is-error");
     }
     if (els.institutionUser && user) {
