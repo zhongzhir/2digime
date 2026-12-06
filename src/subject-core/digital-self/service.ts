@@ -1,4 +1,5 @@
 import * as path from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { extractFile } from '../../infrastructure/extract';
 import { contentDigest } from '../../infrastructure/digest';
 import { nowIso } from '../../shared/ids';
@@ -10,10 +11,18 @@ import {
   applyTellProposals,
 } from './apply';
 import { interpretWithModel, type DigitalSelfChatFn } from './interpret';
+import {
+  extractExternalAiMaterial,
+  materialFromPastedSummary,
+  type ExternalAiImportMaterial,
+} from './external-ai-import';
 import { readDigitalSelf, writeDigitalSelf, writeSourceCopy } from './store';
 import type {
   DigitalSelfCommandInput,
   DigitalSelfCommandOutput,
+  DigitalSelfImportPreview,
+  DigitalSelf,
+  ModelUnderstandingProposal,
 } from './types';
 import { projectDigitalSelfView } from './view';
 
@@ -25,8 +34,18 @@ export interface DigitalSelfPackageRef {
   subjectId: string;
 }
 
+interface PendingImportPreview {
+  id: string;
+  subjectId: string;
+  baseDigest: string;
+  material: ExternalAiImportMaterial;
+  proposals: ModelUnderstandingProposal[];
+  preview: DigitalSelfImportPreview;
+}
+
 export class DigitalSelfService {
   private writeChain: Promise<void> = Promise.resolve();
+  private pendingImport: PendingImportPreview | null = null;
 
   constructor(
     private readonly resolvePackage: () => DigitalSelfPackageRef | null,
@@ -132,6 +151,87 @@ export class DigitalSelfService {
       };
     }
 
+    if (action === 'previewImportText') {
+      this.pendingImport = null;
+      const text = (input.text || '').trim();
+      if (!text) {
+        return { view: projectDigitalSelfView(self, { notice: '请先粘贴其它 AI 对你的总结。' }) };
+      }
+      return this.previewImport(
+        pkg,
+        self,
+        materialFromPastedSummary(
+          text,
+          (input.materialName || '').trim() || '其它 AI 对我的总结.txt',
+        ),
+        signal,
+      );
+    }
+
+    if (action === 'previewImportFile') {
+      this.pendingImport = null;
+      const filePath = (input.filePath || '').trim();
+      if (!filePath) {
+        return { view: projectDigitalSelfView(self, { notice: '请选择一份资料或 AI 导出包。' }) };
+      }
+      let material: ExternalAiImportMaterial;
+      try {
+        material = await extractExternalAiMaterial(filePath);
+      } catch (error) {
+        return {
+          view: projectDigitalSelfView(self, {
+            notice: String(error instanceof Error ? error.message : error) || '这份资料没能读出来。',
+          }),
+        };
+      }
+      return this.previewImport(pkg, self, material, signal);
+    }
+
+    if (action === 'cancelImportPreview') {
+      if (!input.previewId || this.pendingImport?.id === input.previewId) this.pendingImport = null;
+      return { view: projectDigitalSelfView(self) };
+    }
+
+    if (action === 'applyImportPreview') {
+      const previewId = (input.previewId || '').trim();
+      const pending = this.pendingImport;
+      if (!pending || pending.id !== previewId || pending.subjectId !== pkg.subjectId) {
+        return {
+          view: projectDigitalSelfView(self, { notice: '这次导入预览已失效，请重新预览。' }),
+        };
+      }
+      if (contentDigest(JSON.stringify(self)) !== pending.baseDigest) {
+        this.pendingImport = null;
+        return {
+          view: projectDigitalSelfView(self, {
+            notice: '预览后数字之我已经变化。为避免覆盖新内容，请重新预览。',
+          }),
+        };
+      }
+      const result = applyImportProposals(
+        self,
+        pending.proposals,
+        this.now(),
+        pending.material.materialName,
+      );
+      await writeDigitalSelf(pkg.rootDir, result.self);
+      const sourceCopy = await writeSourceCopy(
+        pkg.rootDir,
+        pending.material.digest,
+        pending.material.text,
+      );
+      await this.onMaterialImported?.(path.join(pkg.rootDir, sourceCopy));
+      this.pendingImport = null;
+      return {
+        view: projectDigitalSelfView(result.self, {
+          notice: pending.preview.items.length
+            ? `已加入 ${pending.preview.items.length} 条候选；尚未把它们当作已确认事实。`
+            : '没有发现需要加入数字之我的内容。',
+          ...(result.asked ? { asked: true } : {}),
+        }),
+      };
+    }
+
     if (action === 'import') {
       const filePath = (input.filePath || '').trim();
       if (!filePath) return { view: projectDigitalSelfView(self) };
@@ -190,5 +290,74 @@ export class DigitalSelfService {
     }
 
     return { view: projectDigitalSelfView(self) };
+  }
+
+  private async previewImport(
+    pkg: DigitalSelfPackageRef,
+    self: DigitalSelf,
+    material: ExternalAiImportMaterial,
+    signal?: AbortSignal,
+  ): Promise<DigitalSelfCommandOutput> {
+    if (!this.chat) {
+      return { view: projectDigitalSelfView(self, { notice: NO_MODEL_NOTICE }) };
+    }
+    let interpreted;
+    try {
+      interpreted = await interpretWithModel({
+        chat: this.chat,
+        mode: 'import',
+        self,
+        text: material.text,
+        materialName: material.materialName,
+        ...(signal ? { signal } : {}),
+      });
+    } catch (error) {
+      const reason = String(error instanceof Error ? error.message : error).trim() || '理解这份资料时失败。';
+      return { view: projectDigitalSelfView(self, { notice: reason }) };
+    }
+    if (signal?.aborted) {
+      throw signal.reason instanceof Error ? signal.reason : new Error('已取消。');
+    }
+
+    const draft = structuredClone(self);
+    const beforeIds = new Set(draft.understandings.map((item) => item.id));
+    applyImportProposals(draft, interpreted.understandings, this.now(), material.materialName);
+    const items = draft.understandings
+      .filter((item) => !beforeIds.has(item.id) && (item.status === 'candidate' || item.status === 'needs_ask'))
+      .map((item) => ({
+        text: item.text,
+        facet: item.facet,
+        confirmationLabel: item.status === 'needs_ask'
+          ? ('需要你重点确认' as const)
+          : ('将作为候选' as const),
+      }));
+    const id = `dsimport_${randomBytes(9).toString('hex')}`;
+    const preview: DigitalSelfImportPreview = {
+      id,
+      materialName: material.materialName,
+      formatLabel: material.formatLabel,
+      items,
+      ...(material.messageCount !== undefined ? { messageCount: material.messageCount } : {}),
+      ...(material.conversationCount !== undefined
+        ? { conversationCount: material.conversationCount }
+        : {}),
+      ...(material.warning ? { warning: material.warning } : {}),
+    };
+    this.pendingImport = {
+      id,
+      subjectId: pkg.subjectId,
+      baseDigest: contentDigest(JSON.stringify(self)),
+      material,
+      proposals: interpreted.understandings,
+      preview,
+    };
+    return {
+      view: projectDigitalSelfView(self, {
+        notice: items.length
+          ? `已找到 ${items.length} 条候选，确认导入前不会写入数字之我。`
+          : '没有发现需要加入数字之我的内容；尚未写入任何内容。',
+      }),
+      importPreview: preview,
+    };
   }
 }

@@ -8,7 +8,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID as cryptoRandomUUID } from 'node:crypto';
 import {
   forbiddenPersonalizationKeys,
   validateNetworkItem,
@@ -32,14 +32,25 @@ import {
 import { createWebDiscoveryGateway } from './web-discovery-gateway';
 import { createFileAiAllowanceStore } from './ai-allowance';
 import { createManagedAiGateway } from './ai-inference-gateway';
+import type { TujimiIdentityRegistryHttpGateway } from './tujimi-identity-registry-http';
+import { resolveTujimiIdentityRegistryRuntime } from './tujimi-identity-registry-runtime';
 
 export { FileNetworkItemStore, MemoryNetworkItemStore } from './network-item-store';
 export type { NetworkItemStore } from './network-item-store';
 export { createWebDiscoveryGateway } from './web-discovery-gateway';
 export { createManagedAiGateway } from './ai-inference-gateway';
 export { createFileAiAllowanceStore } from './ai-allowance';
+export { createTujimiIdentityRegistryHttpGateway } from './tujimi-identity-registry-http';
+export {
+  PostgresTujimiIdentityRegistry,
+  TujimiReceiptSigner,
+  createTujimiRegistryPostgresPool,
+} from './tujimi-identity-registry-postgres';
+export { JwkSetConsumerAccessTokenVerifier } from './tujimi-identity-registry-auth';
+export { resolveTujimiIdentityRegistryRuntime } from './tujimi-identity-registry-runtime';
 
 export interface RelayStoredEnvelope {
+  purpose?: 'contact';
   version: 1;
   envelopeId: string;
   fromEndpointId: string;
@@ -81,15 +92,17 @@ export class FileRelayStore implements RelayStore {
     } catch {
       /* create */
     }
-    const tmp = `${file}.${process.pid}.tmp`;
+    const tmp = `${file}.${process.pid}.${cryptoRandomUUID()}.tmp`;
     await fs.writeFile(tmp, `${JSON.stringify(env, null, 2)}\n`, 'utf8');
     try {
-      await fs.rename(tmp, file);
+      // Atomic create-if-absent; rename can replace another sender's envelope.
+      await fs.link(tmp, file);
       return { inserted: true };
-    } catch {
-      // 并发：已存在
-      await fs.unlink(tmp).catch(() => undefined);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       return { inserted: false };
+    } finally {
+      await fs.unlink(tmp).catch(() => undefined);
     }
   }
 
@@ -398,6 +411,7 @@ export function createRelayServer(options: {
   defaultTtlMs?: number;
   webDiscovery?: ReturnType<typeof createWebDiscoveryGateway>;
   aiInference?: ReturnType<typeof createManagedAiGateway>;
+  identityRegistry?: TujimiIdentityRegistryHttpGateway;
 }): { server: ReturnType<typeof createServer>; start: () => Promise<{ host: string; port: number }> } {
   const host = options.host || process.env.RELAY_HOST || '127.0.0.1';
   const port = options.port ?? Number(process.env.RELAY_PORT || 8787);
@@ -405,6 +419,7 @@ export function createRelayServer(options: {
   const networkItems = options.networkItems || new MemoryNetworkItemStore();
   const webDiscovery = options.webDiscovery || null;
   const aiInference = options.aiInference || null;
+  const identityRegistry = options.identityRegistry || null;
 
   const server = createServer(async (req, res) => {
     try {
@@ -417,7 +432,11 @@ export function createRelayServer(options: {
           publicCandidates: true,
           webDiscovery: !!webDiscovery,
           managedAi: !!(aiInference && aiInference.ready),
+          identityRegistry: !!identityRegistry,
         });
+        return;
+      }
+      if (identityRegistry && await identityRegistry.handle(req, res, url)) {
         return;
       }
       if (req.method === 'POST' && url.pathname === '/v1/web-discovery/search') {
@@ -547,7 +566,7 @@ export function createRelayServer(options: {
       }
       if (req.method === 'POST' && url.pathname === '/v1/envelopes') {
         const body = JSON.parse(await readBody(req)) as RelayStoredEnvelope;
-        if (!body.envelopeId || !body.toEndpointId || !body.fromEndpointId || !body.sealed) {
+        if (body.purpose || typeof body.envelopeId !== 'string' || body.envelopeId.startsWith('dm_') || !body.envelopeId || !body.toEndpointId || !body.fromEndpointId || !body.sealed) {
           sendJson(res, 400, { ok: false, error: 'invalid_envelope' });
           return;
         }
@@ -592,7 +611,7 @@ export function createRelayServer(options: {
           return;
         }
         await options.store.purgeExpired(new Date().toISOString());
-        const items = await options.store.listForRecipient(to, { includeAcked: false });
+        const items = (await options.store.listForRecipient(to, { includeAcked: false })).filter(i => !i.purpose);
         logSafe('envelope_fetch', { to, count: items.length });
         sendJson(res, 200, { items });
         return;
@@ -605,7 +624,8 @@ export function createRelayServer(options: {
           sendJson(res, 400, { ok: false, error: 'missing_endpointId' });
           return;
         }
-        const r = await options.store.ack(body.endpointId, envelopeId);
+        const target = (await options.store.listForRecipient(body.endpointId, { includeAcked: true })).find(i => i.envelopeId === envelopeId);
+        const r = target?.purpose ? { ok: false } : await options.store.ack(body.endpointId, envelopeId);
         logSafe('envelope_ack', {
           envelopeId,
           to: body.endpointId,
@@ -644,12 +664,17 @@ async function main(): Promise<void> {
   await fs.mkdir(dataDir, { recursive: true });
   const store = new FileRelayStore(dataDir);
   const networkItems = new FileNetworkItemStore(dataDir);
-  const { start } = createRelayServer({
+  const identityRegistry = await resolveTujimiIdentityRegistryRuntime(process.env, store);
+  const { server, start } = createRelayServer({
     store,
     networkItems,
     webDiscovery: resolveManagedWebDiscoveryGateway(),
     aiInference: resolveManagedAiGateway(process.env, dataDir),
+    ...(identityRegistry ? { identityRegistry: identityRegistry.gateway } : {}),
   });
+  if (identityRegistry) {
+    server.once('close', () => void identityRegistry.close());
+  }
   const addr = await start();
   logSafe('relay_listen', { host: addr.host, port: addr.port, dataDir });
 }

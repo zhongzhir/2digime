@@ -1263,7 +1263,7 @@ export async function seekContent(input: {
     } else if (intent.intent === 'consume') {
       notice = honestEmptyNotice(intent);
     } else {
-      notice = '这次更适合当作分析材料。可点「问兔机米」，或到「与兔机米」里继续。';
+      notice = '这次更适合当作分析材料。可点「问兔机米」，或到「对话」里继续。';
     }
   } else if (unjudgedVisible.length > 0) {
     notice = '还有一些结果这轮没有完成判断，没有放进推荐。';

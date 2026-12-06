@@ -6,6 +6,8 @@ import {
   type SubjectEndpointPublic,
 } from './endpoint';
 import type { CommIdentityStore } from './identity-store';
+import { createHash } from 'node:crypto';
+import { loadEncPublic, loadSignPublic } from './crypto-identity';
 
 export const INVITE_KIND = 'digitalme.subject_invite.v1' as const;
 
@@ -38,6 +40,26 @@ export function parseInvite(raw: unknown): SubjectInvite {
   if (!ep.signPublicKey || !ep.encPublicKey || !ep.keyId) {
     throw new Error('邀请缺少公钥');
   }
+  for (const value of [ep.subjectId, ep.endpointId, ep.keyId]) {
+    if (typeof value !== 'string' || !/^[A-Za-z0-9_:.\-]{1,200}$/.test(value) ||
+      ['__proto__', 'constructor', 'prototype'].includes(value)) throw new Error('邀请中的标识无效');
+  }
+  if (ep.protocolVersion !== SUBJECT_ENDPOINT_PROTOCOL) throw new Error('邀请版本不受支持');
+  if (typeof ep.displayName !== 'string' || !ep.displayName.trim() || ep.displayName.length > 80) {
+    throw new Error('邀请中的昵称无效');
+  }
+  if (typeof ep.relayUrl !== 'string' || ep.relayUrl.length > 2048) throw new Error('邀请中的服务地址无效');
+  let relay: URL;
+  try { relay = new URL(ep.relayUrl); } catch { throw new Error('邀请中的服务地址无效'); }
+  const local = ['127.0.0.1', 'localhost', '[::1]'].includes(relay.hostname);
+  if ((relay.protocol !== 'https:' && !(local && relay.protocol === 'http:')) || relay.username ||
+    relay.password || relay.search || relay.hash) throw new Error('邀请中的服务地址不安全');
+  try {
+    if (typeof ep.signPublicKey !== 'string' || ep.signPublicKey.length > 256 ||
+      typeof ep.encPublicKey !== 'string' || ep.encPublicKey.length > 256 ||
+      loadSignPublic(ep.signPublicKey).asymmetricKeyType !== 'ed25519' ||
+      loadEncPublic(ep.encPublicKey).asymmetricKeyType !== 'x25519') throw new Error();
+  } catch { throw new Error('邀请中的安全码无效'); }
   return {
     kind: INVITE_KIND,
     createdAt: String(o.createdAt || ''),
@@ -46,12 +68,18 @@ export function parseInvite(raw: unknown): SubjectInvite {
       subjectId: ep.subjectId,
       endpointId: ep.endpointId,
       displayName: ep.displayName || ep.subjectId,
-      relayUrl: String(ep.relayUrl).replace(/\/+$/, ''),
+      relayUrl: relay.href.replace(/\/+$/, ''),
       signPublicKey: ep.signPublicKey,
       encPublicKey: ep.encPublicKey,
       keyId: ep.keyId,
     },
   };
+}
+
+/** 手动交换邀请的安全码，只标识公钥，不冒充实名或号码认证。 */
+export function inviteFingerprint(endpoint: SubjectEndpointPublic): string {
+  return createHash('sha256').update(`${endpoint.signPublicKey}\n${endpoint.encPublicKey}`)
+    .digest('hex').match(/.{8}/g)!.join(' ');
 }
 
 export async function acceptInvite(

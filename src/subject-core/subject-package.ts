@@ -14,7 +14,7 @@ export interface SubjectPackage {
 export interface SubjectIdentity {
   displayName: string;
   description?: string;
-  /** Owner 设置、用于未来社交与协作名片的本机用户名；联网唯一性需由未来服务确认。 */
+  /** @deprecated 旧版本本机用户名，仅做数据兼容；不得作为唯一兔机米号或公开验证状态。 */
   username?: string;
   bio?: string;
   /** 包内相对路径；头像随 SubjectPackage 迁移。 */

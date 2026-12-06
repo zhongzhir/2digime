@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
+import { projectIdentityLayers, type IdentityLayers } from '../identity/identity-layers';
 import { createHash } from 'node:crypto';
 import { newId, nowIso } from '../shared/ids';
 import type { CommandMap } from '../runtime/commands';
@@ -244,6 +245,7 @@ export class SubjectService {
     return {
       subjectId: pkg.id,
       displayName: pkg.identity.displayName,
+      identityLayers: projectIdentityLayers({ subjectId: pkg.id, identity: pkg.identity }),
       ...(pkg.identity.username ? { username: pkg.identity.username } : {}),
       ...(pkg.identity.bio ? { bio: pkg.identity.bio } : {}),
       ...(pkg.identity.email ? { email: pkg.identity.email } : {}),
@@ -282,6 +284,7 @@ export class SubjectService {
     avatarFilePath?: string;
   }): Promise<{
     displayName: string;
+    identityLayers: IdentityLayers;
     username?: string;
     bio?: string;
     email?: string;
@@ -333,6 +336,7 @@ export class SubjectService {
     const avatar = await this.identityAvatarDataUrl(pkg);
     return {
       displayName,
+      identityLayers: projectIdentityLayers({ subjectId: pkg.id, identity: pkg.identity }),
       ...(username ? { username } : {}),
       ...(bio ? { bio } : {}),
       ...(email ? { email } : {}),

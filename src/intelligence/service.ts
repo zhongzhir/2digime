@@ -1,4 +1,5 @@
 import { statSync } from 'node:fs';
+import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { extractFile } from '../infrastructure/extract';
 import { nowIso } from '../shared/ids';
@@ -28,6 +29,17 @@ import {
 } from '../authorization/filesystem-grant';
 import { hasObservedMutation } from './talk-effects';
 import { formatPersonalContextCandidates } from '../subject-collab/personal-context-contract';
+import { GrantStore } from '../collaboration/grant-store';
+import {
+  createTalkPaymentGrant, paymentOrderKey, paymentQuoteDigest, prepareTalkPaymentAttempt,
+  verifySandboxPaymentQuote, verifySandboxPaymentResult,
+  type PaymentAttempt, type VerifiedPaymentQuote,
+} from '../authorization/payment-contract';
+import type { AuthorizationGrant } from '../collaboration/schema';
+import { persistTalkPaymentAttempt } from './store';
+import { verifySandboxRefundResult, type SandboxRefundRequest } from '../authorization/sandbox-refund';
+import type { SandboxQuoteConnection } from './paypal-sandbox-quote';
+import { atomicWriteFile } from '../infrastructure/fs-atomic';
 
 /** 做事（含首次获取代码执行能力）需要数分钟；180s 会在 runtime 仍工作时掐断。 */
 export const TALK_TURN_DEADLINE_MS = 600_000;
@@ -104,6 +116,34 @@ export interface TalkPackageRef {
   subjectId: string;
 }
 
+/** Merchant sees only the three relevant audit facts, never the conversation transcript. */
+function minimalSandboxPurchaseProof(thread: TalkThread, grant: AuthorizationGrant, attempt: PaymentAttempt): TalkThread {
+  const payment = grant.scope.payment;
+  if (payment?.mode !== 'talk') throw new Error('payment_contract:proof_unavailable');
+  const offer = thread.executions.find(e => e.id === payment.offerExecutionId);
+  const offerTurn = thread.turns.find(t => t.id === offer?.turnId && t.role === 'user');
+  const confirmation = thread.turns.find(t => t.id === payment.confirmationTurnId && t.role === 'user');
+  const attemptExecution = thread.executions.find(e => e.payment?.attempt?.orderKey === attempt.orderKey);
+  if (!offer || !offerTurn || !confirmation || !attemptExecution || !offer.payment?.quoteEvidence) {
+    throw new Error('payment_contract:proof_unavailable');
+  }
+  return { schemaVersion: 1, threadId: thread.threadId, updatedAt: thread.updatedAt,
+    turns: [
+      { id: offerTurn.id, at: offerTurn.at, role: 'user',
+        ...(offerTurn.origin ? { origin: offerTurn.origin } : {}), text: '取得沙箱测试报价' },
+      { id: confirmation.id, at: confirmation.at, role: 'user', origin: 'owner',
+        text: '确认使用沙箱虚拟资金购买测试文件。' },
+    ],
+    executions: [
+      { id: offer.id, at: offer.at, turnId: offer.turnId, capabilityId: offer.capabilityId,
+        instruction: 'quote', ok: true, summary: '商家签名报价',
+        payment: { quoteEvidence: { ...offer.payment.quoteEvidence } } },
+      { id: attemptExecution.id, at: attemptExecution.at, turnId: attemptExecution.turnId,
+        capabilityId: attemptExecution.capabilityId, instruction: 'purchase_once', ok: false,
+        summary: '购买请求已准备', payment: { attempt: { ...attempt } } },
+    ] };
+}
+
 export type TalkLearnResult = {
   asked: boolean;
   askHint?: string;
@@ -149,6 +189,248 @@ export class TalkService {
       | undefined,
     private readonly resolveAutomation?: (pkg: TalkPackageRef) => Promise<AutomationPort | null>,
   ) {}
+
+  /** Trusted UI click only. The model and professional capability cannot invoke this method. */
+  async confirmSandboxPaymentOffer(input: {
+    offerExecutionId: string; connection: SandboxQuoteConnection; queryOnly?: boolean;
+  }): Promise<{ kind: 'persist_before_dispatch' | 'query_original';
+    quote: VerifiedPaymentQuote; grant: AuthorizationGrant; attempt: PaymentAttempt;
+    threadId: string; subjectId: string; proofThread: TalkThread; }> {
+    const selected = this.resolvePackage();
+    if (!selected) throw new Error('payment_contract:no_active_subject');
+    const threadId = listConversationSessionsSync(selected.rootDir).currentId;
+    const previous = this.writeChains.get(threadId) || Promise.resolve();
+    const run = previous.then(async () => {
+      const active = this.resolvePackage();
+      if (!active || active.rootDir !== selected.rootDir || active.subjectId !== selected.subjectId
+        || listConversationSessionsSync(active.rootDir).currentId !== threadId) {
+        throw new Error('payment_contract:subject_or_thread_changed');
+      }
+      const now = this.now();
+      const thread = await readThread(active.rootDir, now, threadId);
+      const latest = input.queryOnly
+        ? thread.executions.find(e => e.id === input.offerExecutionId)
+        : [...thread.executions].reverse().find(e =>
+            e.capabilityId === 'paypal-sandbox-sample-file' && e.payment?.quoteEvidence);
+      if (!latest || latest.id !== input.offerExecutionId || !latest.ok
+        || latest.payment?.quoteEvidence?.source !== 'sandbox-merchant-attestation'
+        || !thread.turns.some(t => t.id === latest.turnId && t.role === 'user' && t.origin !== 'automation')) {
+        throw new Error('payment_contract:offer_unavailable');
+      }
+      const quote = await verifySandboxPaymentQuote({
+        compactJws: latest.payment.quoteEvidence.compactJws,
+        trust: input.connection.trust, subjectId: active.subjectId, now,
+      });
+      const q = quote.claims;
+      if (quote.evidence.proofDigest !== latest.payment.quoteEvidence.proofDigest
+        || q.capabilityId !== 'paypal-sandbox-sample-file' || q.serviceId !== 'sandbox-sample-file'
+        || q.amountMinor !== 100 || q.currency !== 'USD' || q.quantity !== 1
+        || (!input.queryOnly && Date.parse(q.expiresAt) <= Date.parse(now))) throw new Error('payment_contract:offer_unavailable');
+      const grants = await GrantStore.open(active.rootDir);
+      const existing = thread.executions.find(e => e.payment?.attempt?.orderKey === paymentOrderKey(q));
+      if (existing?.payment?.attempt) {
+        const grant = await grants.get(existing.payment.attempt.grantId);
+        if (!grant) throw new Error('payment_contract:grant_missing');
+        const prepared = prepareTalkPaymentAttempt({ thread, grant, quote,
+          subjectId: active.subjectId, now });
+        if (prepared.kind !== 'query_original') throw new Error('payment_contract:attempt_mismatch');
+        return { kind: 'query_original' as const, quote, grant, attempt: prepared.attempt,
+          threadId, subjectId: active.subjectId,
+          proofThread: minimalSandboxPurchaseProof(thread, grant, prepared.attempt) };
+      }
+      if (input.queryOnly) throw new Error('payment_contract:attempt_missing');
+      const confirmationTurnId = `turn_${randomUUID()}`;
+      thread.turns.push({ id: confirmationTurnId, at: now, role: 'user', origin: 'owner',
+        text: '确认使用沙箱虚拟资金，以 USD 1.00 购买测试文件。' });
+      const grant = createTalkPaymentGrant({ quote, thread, offerExecutionId: latest.id,
+        confirmationTurnId, subjectId: active.subjectId, now, expiresAt: q.expiresAt });
+      await grants.put(grant);
+      const durableGrant = await grants.get(grant.id);
+      if (!durableGrant || JSON.stringify(durableGrant) !== JSON.stringify(grant)) {
+        throw new Error('payment_contract:grant_not_durable');
+      }
+      const prepared = prepareTalkPaymentAttempt({ thread, grant: durableGrant, quote,
+        subjectId: active.subjectId, now });
+      if (prepared.kind !== 'persist_before_dispatch') throw new Error('payment_contract:attempt_mismatch');
+      await persistTalkPaymentAttempt(active.rootDir, prepared.thread, prepared.attempt, now);
+      return { kind: 'persist_before_dispatch' as const, quote, grant: durableGrant,
+        attempt: prepared.attempt, threadId, subjectId: active.subjectId,
+        proofThread: minimalSandboxPurchaseProof(prepared.thread, durableGrant, prepared.attempt) };
+    });
+    this.writeChains.set(threadId, run.then(() => undefined, () => undefined));
+    return run;
+  }
+
+  /** A paid result becomes visible only after merchant signature, exact binding and file readback. */
+  async recordSandboxPaymentResult(input: {
+    offerExecutionId: string; compactJws: string; connection: SandboxQuoteConnection;
+  }): Promise<void> {
+    const selected = this.resolvePackage();
+    if (!selected) throw new Error('payment_contract:no_active_subject');
+    const threadId = listConversationSessionsSync(selected.rootDir).currentId;
+    const previous = this.writeChains.get(threadId) || Promise.resolve();
+    const run = previous.then(async () => {
+      const active = this.resolvePackage();
+      if (!active || active.rootDir !== selected.rootDir || active.subjectId !== selected.subjectId
+        || listConversationSessionsSync(active.rootDir).currentId !== threadId) {
+        throw new Error('payment_contract:subject_or_thread_changed');
+      }
+      const now = this.now();
+      const thread = await readThread(active.rootDir, now, threadId);
+      const offer = thread.executions.find(e => e.id === input.offerExecutionId && e.payment?.quoteEvidence);
+      if (!offer?.payment?.quoteEvidence) {
+        throw new Error('payment_contract:attempt_missing');
+      }
+      const quote = await verifySandboxPaymentQuote({ compactJws: offer.payment.quoteEvidence.compactJws,
+        trust: input.connection.trust, subjectId: active.subjectId, now });
+      const result = await verifySandboxPaymentResult({ compactJws: input.compactJws,
+        trust: input.connection.trust, subjectId: active.subjectId, now });
+      const q = quote.claims; const r = result.claims;
+      const attemptExecution = thread.executions.find(e => e.payment?.attempt?.orderKey === r.orderKey);
+      const attempt = attemptExecution?.payment?.attempt;
+      if (!attempt || !attemptExecution || attempt.quoteDigest !== paymentQuoteDigest(q)) {
+        throw new Error('payment_contract:attempt_missing');
+      }
+      if (r.status !== 'paid' || !r.transactionId || r.quoteDigest !== paymentQuoteDigest(q)
+        || r.orderKey !== attempt.orderKey || r.orderId !== q.orderId
+        || r.merchantId !== q.merchantId || r.applicationId !== q.applicationId
+        || r.amountMinor !== q.amountMinor || r.currency !== q.currency
+        || Date.parse(r.occurredAt) < Date.parse(attempt.preparedAt)) {
+        throw new Error('payment_contract:result_mismatch');
+      }
+      if (attemptExecution.payment?.resultEvidence) {
+        if (attemptExecution.payment.resultEvidence.compactJws !== input.compactJws) {
+          throw new Error('payment_contract:result_conflict');
+        }
+        return;
+      }
+      const outputPath = path.join(active.rootDir, 'intelligence', 'runs', attemptExecution.id, 'sandbox-sample.txt');
+      const content = '兔机米沙箱测试文件\n本文件仅用于验证测试购买与交付，不涉及真实资金。\n';
+      await fs.mkdir(path.dirname(outputPath), { recursive: true });
+      await atomicWriteFile(outputPath, content, { allowUnlinkFallback: false });
+      if (await fs.readFile(outputPath, 'utf8') !== content) throw new Error('payment_contract:delivery_not_durable');
+      attemptExecution.payment = { ...attemptExecution.payment, resultEvidence: { ...result.evidence } };
+      attemptExecution.ok = true;
+      attemptExecution.summary = '沙箱付款已核验，测试文件已交付。';
+      attemptExecution.outputPath = outputPath;
+      attemptExecution.producedOutputs = [outputPath];
+      thread.turns.push({ id: `turn_${randomUUID()}`, at: now, role: 'assistant',
+        text: '测试付款已核实，文件已交付。', result: { title: '测试文件', path: outputPath } });
+      thread.updatedAt = now;
+      await writeThread(active.rootDir, thread);
+      const saved = await readThread(active.rootDir, now, threadId);
+      if (!saved.executions.some(e => e.id === attemptExecution.id
+        && e.payment?.resultEvidence?.compactJws === input.compactJws && e.outputPath === outputPath)) {
+        throw new Error('payment_contract:result_not_durable');
+      }
+    });
+    this.writeChains.set(threadId, run.then(() => undefined, () => undefined));
+    await run;
+  }
+
+  /** An explicit Owner click persists the refund request before contacting the merchant. */
+  async prepareSandboxRefundRequest(input: { offerExecutionId: string;
+    connection: SandboxQuoteConnection; queryOnly?: boolean }): Promise<{
+      quote: VerifiedPaymentQuote; grant: AuthorizationGrant; attempt: PaymentAttempt;
+      proofThread: TalkThread; resultEvidence: string; refundRequest: SandboxRefundRequest;
+      threadId: string; subjectId: string;
+    }> {
+    const purchase = await this.confirmSandboxPaymentOffer({ offerExecutionId: input.offerExecutionId,
+      connection: input.connection, queryOnly: true });
+    const selected = this.resolvePackage();
+    if (!selected || selected.subjectId !== purchase.subjectId) throw new Error('payment_refund:subject_changed');
+    const previous = this.writeChains.get(purchase.threadId) || Promise.resolve();
+    const run = previous.then(async () => {
+      const active = this.resolvePackage();
+      if (!active || active.rootDir !== selected.rootDir || active.subjectId !== selected.subjectId
+        || listConversationSessionsSync(active.rootDir).currentId !== purchase.threadId) {
+        throw new Error('payment_refund:subject_or_thread_changed');
+      }
+      const now = this.now();
+      const thread = await readThread(active.rootDir, now, purchase.threadId);
+      const execution = thread.executions.find(e => e.payment?.attempt?.orderKey === purchase.attempt.orderKey);
+      const paidProof = execution?.payment?.resultEvidence;
+      if (!execution || !paidProof) throw new Error('payment_refund:paid_result_required');
+      const paid = await verifySandboxPaymentResult({ compactJws: paidProof.compactJws,
+        trust: input.connection.trust, subjectId: active.subjectId, now });
+      if (paid.evidence.proofDigest !== paidProof.proofDigest || paid.claims.status !== 'paid'
+        || paid.claims.orderKey !== purchase.attempt.orderKey || !paid.claims.transactionId
+        || paid.claims.amountMinor !== 100 || paid.claims.currency !== 'USD') {
+        throw new Error('payment_refund:paid_result_mismatch');
+      }
+      let request = execution.payment?.refundRequest;
+      if (request) {
+        if (request.orderKey !== purchase.attempt.orderKey || request.captureId !== paid.claims.transactionId
+          || request.amountMinor !== 100 || request.currency !== 'USD') {
+          throw new Error('payment_refund:request_mismatch');
+        }
+      } else {
+        if (input.queryOnly) throw new Error('payment_refund:request_missing');
+        request = { orderKey: purchase.attempt.orderKey, captureId: paid.claims.transactionId,
+          amountMinor: 100, currency: 'USD', requestedAt: now };
+        execution.payment = { ...execution.payment, refundRequest: request };
+        thread.turns.push({ id: `turn_${randomUUID()}`, at: now, role: 'user', origin: 'owner',
+          text: '申请这笔沙箱测试订单全额退款。' });
+        thread.updatedAt = now;
+        await writeThread(active.rootDir, thread);
+        const saved = await readThread(active.rootDir, now, purchase.threadId);
+        const durable = saved.executions.find(e => e.id === execution.id)?.payment?.refundRequest;
+        if (!durable || JSON.stringify(durable) !== JSON.stringify(request)) {
+          throw new Error('payment_refund:request_not_durable');
+        }
+      }
+      return { quote: purchase.quote, grant: purchase.grant, attempt: purchase.attempt,
+        proofThread: minimalSandboxPurchaseProof(thread, purchase.grant, purchase.attempt),
+        resultEvidence: paidProof.compactJws, refundRequest: request,
+        threadId: purchase.threadId, subjectId: active.subjectId };
+    });
+    this.writeChains.set(purchase.threadId, run.then(() => undefined, () => undefined));
+    return run;
+  }
+
+  async recordSandboxRefundResult(input: { offerExecutionId: string; compactJws: string;
+    connection: SandboxQuoteConnection }): Promise<void> {
+    const purchase = await this.confirmSandboxPaymentOffer({ offerExecutionId: input.offerExecutionId,
+      connection: input.connection, queryOnly: true });
+    const selected = this.resolvePackage();
+    if (!selected || selected.subjectId !== purchase.subjectId) throw new Error('payment_refund:no_active_subject');
+    const threadId = purchase.threadId;
+    const previous = this.writeChains.get(threadId) || Promise.resolve();
+    const run = previous.then(async () => {
+      const active = this.resolvePackage();
+      if (!active || active.rootDir !== selected.rootDir || active.subjectId !== selected.subjectId
+        || listConversationSessionsSync(active.rootDir).currentId !== threadId) {
+        throw new Error('payment_refund:subject_or_thread_changed');
+      }
+      const now = this.now();
+      const thread = await readThread(active.rootDir, now, threadId);
+      const offer = thread.executions.find(e => e.id === input.offerExecutionId);
+      const execution = thread.executions.find(e => e.payment?.attempt?.orderKey === purchase.attempt.orderKey);
+      const request = execution?.payment?.refundRequest;
+      if (!offer?.payment?.quoteEvidence || !execution || !request || !execution.payment?.resultEvidence) {
+        throw new Error('payment_refund:request_missing');
+      }
+      const checked = await verifySandboxRefundResult({ compactJws: input.compactJws,
+        trust: input.connection.trust, subjectId: active.subjectId, request, now });
+      if (execution.payment.refundEvidence) {
+        if (execution.payment.refundEvidence.compactJws !== input.compactJws) {
+          throw new Error('payment_refund:result_conflict');
+        }
+        return;
+      }
+      execution.payment = { ...execution.payment, refundEvidence: checked.evidence };
+      thread.turns.push({ id: `turn_${randomUUID()}`, at: now, role: 'assistant',
+        text: '测试退款已核实。' });
+      thread.updatedAt = now;
+      await writeThread(active.rootDir, thread);
+      const saved = await readThread(active.rootDir, now, threadId);
+      if (!saved.executions.find(e => e.id === execution.id)?.payment?.refundEvidence) {
+        throw new Error('payment_refund:result_not_durable');
+      }
+    });
+    this.writeChains.set(threadId, run.then(() => undefined, () => undefined));
+    await run;
+  }
 
   /** 与回合写入使用同一串行链，撤销不能被在途回合的迟到保存覆盖。 */
   async revokeDiscoveryGoal(threadId: string): Promise<void> {
@@ -711,12 +993,13 @@ function projectView(
   outcome?: TalkTurnOutcome,
 ): TalkView {
   return {
-    headline: '与兔机米',
+    headline: '对话',
     empty: thread.turns.length === 0,
     ...(notice ? { notice } : {}),
     ...(outcome ? { outcome } : {}),
     turns: thread.turns.map((turn) => ({
       role: turn.role,
+      at: turn.at,
       ...(turn.origin ? { origin: turn.origin } : {}),
       text: turn.text,
       ...(turn.result ? { result: turn.result } : {}),

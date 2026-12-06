@@ -12,7 +12,7 @@ export interface OutboxItem {
   envelopeId: string;
   wire: RelayWireEnvelope;
   /** submitted | delivered-to-relay | failed */
-  state: 'pending' | 'submitted' | 'failed';
+  state: 'pending' | 'submitted' | 'failed' | 'cancelled';
   attempts: number;
   lastErrorCategory?: string;
   /** 开发诊断：不进用户 UI */
@@ -79,6 +79,16 @@ export class OutboxStore {
 
   async listPending(): Promise<OutboxItem[]> {
     return (await this.store.list()).filter((i) => i.state === 'pending' || i.state === 'failed');
+  }
+
+  async markCancelled(envelopeId: string): Promise<void> {
+    const item = await this.store.get(envelopeId);
+    if (!item) return;
+    item.state = 'cancelled';
+    item.updatedAt = nowIso();
+    item.lastErrorCategory = 'contact_removed';
+    delete item.lastErrorDetail;
+    await this.store.put(item);
   }
 
   async get(envelopeId: string): Promise<OutboxItem | null> {

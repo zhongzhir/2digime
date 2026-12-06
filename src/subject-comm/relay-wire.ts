@@ -4,6 +4,7 @@
 import type { SealedPayload } from './crypto-identity';
 
 export interface RelayWireEnvelope {
+  purpose?: 'contact';
   version: 1;
   envelopeId: string;
   fromEndpointId: string;

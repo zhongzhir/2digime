@@ -1,0 +1,12 @@
+{
+  "name": "tujimi-payment-sandbox-preflight",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Isolated merchant-side Alipay sandbox preflight; no desktop dependency or payment execution",
+  "type": "commonjs",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 sandbox.test.cjs",
+    "preflight": "node preflight.cjs"
+  },
+  "dependencies": { "alipay-sdk": "4.14.0", "urllib": "4.9.2" }
+}

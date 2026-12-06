@@ -52,6 +52,14 @@ export interface TalkExecution {
   reviewNotes?: string;
   /** 内部审计，不含密钥，不作为对用户的诊断文案。 */
   safeDetail?: string;
+  /** Signed merchant offer and durable purchase intent live with Talk execution facts. */
+  payment?: {
+    quoteEvidence?: import('../authorization/payment-contract').PaymentEvidence;
+    attempt?: import('../authorization/payment-contract').PaymentAttempt;
+    resultEvidence?: import('../authorization/payment-contract').PaymentEvidence;
+    refundRequest?: import('../authorization/sandbox-refund').SandboxRefundRequest;
+    refundEvidence?: import('../authorization/payment-contract').PaymentEvidence;
+  };
   observedEffect?: TalkObservedEffect;
 }
 
@@ -82,8 +90,22 @@ export interface TalkView {
   notice?: string;
   /** 本回合最终收敛状态。timeout 后不得继续停留在 checking/executing/generating。 */
   outcome?: TalkTurnOutcome;
+  /** A buyer-verified Sandbox offer, projected from an actual Talk execution. */
+  paymentOffer?: {
+    offerExecutionId: string;
+    merchantId: string;
+    service: string;
+    amount: string;
+    refundTerms: string;
+    deliveryTerms: string;
+    expiresAt: string;
+    canPurchase: boolean;
+  };
+  paymentAttempt?: { offerExecutionId: string; service: string; amount: string; canCheck: boolean };
+  paymentRefund?: { offerExecutionId: string; status: 'available' | 'requested' | 'refunded'; canUse: boolean };
   turns: Array<{
     role: 'user' | 'assistant';
+    at: string;
     origin?: 'owner' | 'automation';
     text: string;
     result?: { title: string; path?: string };
@@ -115,6 +137,8 @@ export interface ProfessionalResult {
   outputPath?: string;
   rawText?: string;
   safeDetail?: string;
+  /** Buyer-verifiable merchant offer; Talk records it without granting payment. */
+  paymentQuoteEvidence?: import('../authorization/payment-contract').PaymentEvidence;
   /**
    * 运行态：这次返回只是给 2digime 综合用的证据，不是用户交付物。
    * 不落盘、不作为 Thread 完成条件。

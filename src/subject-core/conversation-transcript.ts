@@ -31,7 +31,24 @@ export interface GrowthCaptureStatusRecord {
   updatedAt: string;
 }
 
-export type ConversationNdjsonRow = ConversationTurn | GrowthCaptureStatusRecord;
+/** Human-to-human facts share the transcript substrate, never the model role protocol. */
+export type PeerConversationRow =
+  | { kind: 'peer_message'; id: string; peerSubjectId: string; senderEndpointId: string; connectionId: string; direction: 'sent' | 'received'; text: string; at: string }
+  | { kind: 'peer_receipt' | 'peer_cancel'; messageId: string; at: string }
+  | { kind: 'peer_seen'; throughId: string; at: string };
+export type PeerMessageRow = Extract<PeerConversationRow, { kind: 'peer_message' }>;
+export type ConversationNdjsonRow = ConversationTurn | GrowthCaptureStatusRecord | PeerConversationRow;
+
+export function isPeerConversationRow(row: unknown): row is PeerConversationRow {
+  if (!row || typeof row !== 'object') return false;
+  const r = row as Record<string, unknown>;
+  if (typeof r.at !== 'string' || !Number.isFinite(Date.parse(r.at))) return false;
+  if (r.kind === 'peer_seen') return typeof r.throughId === 'string' && /^dm_[a-zA-Z0-9_-]{16,80}$/.test(r.throughId);
+  if (r.kind === 'peer_receipt' || r.kind === 'peer_cancel') return typeof r.messageId === 'string' && /^dm_[a-zA-Z0-9_-]{16,80}$/.test(r.messageId);
+  return r.kind === 'peer_message' && typeof r.id === 'string' && /^dm_[a-zA-Z0-9_-]{16,80}$/.test(r.id) &&
+    typeof r.peerSubjectId === 'string' && typeof r.senderEndpointId === 'string' && typeof r.connectionId === 'string' &&
+    (r.direction === 'sent' || r.direction === 'received') && typeof r.text === 'string';
+}
 
 export function isGrowthCaptureStatusRecord(row: unknown): row is GrowthCaptureStatusRecord {
   return (
@@ -45,6 +62,7 @@ export function isGrowthCaptureStatusRecord(row: unknown): row is GrowthCaptureS
 export function isConversationTurn(row: unknown): row is ConversationTurn {
   if (!row || typeof row !== 'object') return false;
   if (isGrowthCaptureStatusRecord(row)) return false;
+  if ('kind' in row && String((row as { kind: unknown }).kind).startsWith('peer_')) return false;
   const r = row as { id?: string; role?: string; text?: string };
   return (
     typeof r.id === 'string' &&
@@ -80,12 +98,12 @@ export function conversationFilePath(packageRoot: string): string {
   return legacyConversationFilePath(packageRoot);
 }
 
-export async function readConversationRows(filePath: string): Promise<ConversationNdjsonRow[]> {
+export async function readConversationRows(filePath: string, strictPeer = false): Promise<ConversationNdjsonRow[]> {
   let raw: string;
   try {
     raw = await fs.readFile(filePath, 'utf8');
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT' && !strictPeer) return [];
     throw err;
   }
   const rows: ConversationNdjsonRow[] = [];
@@ -93,10 +111,11 @@ export async function readConversationRows(filePath: string): Promise<Conversati
     if (!line.trim()) continue;
     try {
       const parsed = JSON.parse(line) as unknown;
-      if (isGrowthCaptureStatusRecord(parsed) || isConversationTurn(parsed)) {
+      if (isGrowthCaptureStatusRecord(parsed) || isConversationTurn(parsed) || isPeerConversationRow(parsed)) {
         rows.push(parsed);
-      }
+      } else if (strictPeer) throw new Error('消息记录无法读取，请保留数据后重试');
     } catch {
+      if (strictPeer) throw new Error('消息记录无法读取，请保留数据后重试');
       /* skip corrupt */
     }
   }

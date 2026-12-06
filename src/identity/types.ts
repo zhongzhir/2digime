@@ -17,6 +17,11 @@ export interface InstitutionIdentityProvider {
   allowInsecureLoopback?: boolean;
   /** 原生桌面应用可显式使用 RFC 8252 loopback HTTP 回调；issuer 仍必须是 HTTPS。 */
   allowLoopbackRedirect?: boolean;
+  /**
+   * 提供方特定的授权请求参数（例如 Auth0 API audience）。
+   * 协议关键参数由适配器持有，调用方不得覆盖。
+   */
+  authorizationParameters?: Record<string, string>;
 }
 
 export interface OidcAuthorizationTransaction {

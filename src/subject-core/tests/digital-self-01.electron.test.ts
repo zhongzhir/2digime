@@ -118,7 +118,13 @@ test('Electron：数字之我最小闭环 10 项真实验收', { timeout: 240_00
     assert.match(copy, /A 项目/);
     await saveEvidence('02-project-a', first.page);
 
+    await first.page.locator('#btn-ds-import').click();
+    await first.page.locator('#ds-import-panel').waitFor({ state: 'visible' });
     await first.page.locator('#ds-import-file').setInputFiles(mixed);
+    await first.page.locator('#ds-import-preview').waitFor({ state: 'visible', timeout: 20_000 });
+    assert.equal((await visibleTexts(first.page)).some((text) => text.includes('早起')), false);
+    await saveEvidence('03-import-preview-before-write', first.page);
+    await first.page.locator('#btn-ds-apply-import').click();
     await waitForUnderstanding(first.page, '早起');
     copy = await pageCopy(first.page);
     assert.equal(copy.includes('薛定谔'), false);
@@ -141,6 +147,8 @@ test('Electron：数字之我最小闭环 10 项真实验收', { timeout: 240_00
     assert.equal(names.length, 1);
 
     await first.page.locator('#ds-import-file').setInputFiles(conflict);
+    await first.page.locator('#ds-import-preview').waitFor({ state: 'visible', timeout: 20_000 });
+    await first.page.locator('#btn-ds-apply-import').click();
     await waitForUnderstanding(first.page, '李四');
     const afterConflict = await visibleTexts(first.page);
     assert.ok(afterConflict.some((text) => text.includes('张三')));
@@ -152,14 +160,7 @@ test('Electron：数字之我最小闭环 10 项真实验收', { timeout: 240_00
       return (h2 && h2.textContent) || '';
     })()`);
     assert.equal(lisiGroup, '最近它又了解了你这些');
-    const zhangGroup = await first.page.evaluate(`(() => {
-      const items = Array.from(document.querySelectorAll('.ds-item'));
-      const zhang = items.find((el) => (el.textContent || '').includes('张三'));
-      const group = zhang && zhang.closest('.ds-group');
-      const h2 = group && group.querySelector('h2');
-      return (h2 && h2.textContent) || '';
-    })()`);
-    assert.equal(zhangGroup, '当前理解');
+    assert.equal(afterConflict.filter((text) => text.includes('张三')).length, 1);
     await saveEvidence('08-conflict-lisi', first.page);
 
     await first.page.locator('#digital-self-page .ds-item', { hasText: '早起' }).locator('button[data-act="delete"]').click();

@@ -88,7 +88,7 @@ test('CommandBus 覆盖全部命令且不超过上限', async () => {
   assert.equal(digitalSelf.view.headline, '兔机米现在怎样理解我');
 
   const talk = await bus.invoke('talk', {});
-  assert.equal(talk.view.headline, '与兔机米');
+  assert.equal(talk.view.headline, '对话');
 
   const discover = await bus.invoke('content', { action: 'discover' });
   assert.equal(discover.view.headline, '发现');

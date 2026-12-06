@@ -13,7 +13,7 @@
     const brand = window.__digitalMeBrand;
     const helpIntro =
       (brand && brand.strings && brand.strings.helpIntro) ||
-      "日常使用这四个页面：与兔机米、发现、数字之我、我的。";
+      "日常使用这四个页面：对话、发现、数字之我、我的。";
     if (titleEl) titleEl.textContent = helpIntro;
     for (const node of document.querySelectorAll(".help-topic")) {
       const topic = node.getAttribute("data-help-topic");
@@ -283,6 +283,9 @@
     chatEmpty: document.getElementById("chat-empty"),
     chatInput: document.getElementById("chat-input"),
     chatNew: document.getElementById("btn-chat-new"),
+    chatSessionAside: document.getElementById("chat-session-aside"),
+    chatSidebarToggle: document.getElementById("btn-chat-sidebar-toggle"),
+    appVersion: document.getElementById("app-version"),
     chatSessionList: document.getElementById("chat-session-list"),
     chatSend: document.getElementById("btn-chat-send"),
     chatCancel: document.getElementById("btn-chat-cancel"),
@@ -1246,6 +1249,9 @@
     if (info && info.remoteCapability) {
       refreshRemoteCapabilityUi(info.remoteCapability);
     }
+    if (els.appVersion && info && info.appVersion) {
+      els.appVersion.textContent = `v${String(info.appVersion).replace(/^v/i, "")}`;
+    }
   }
 
   function redactSecrets(text) {
@@ -1329,13 +1335,13 @@
     const path = aiCapabilityPath();
     const ready = isMainModelConnected();
     if (els.aiCapabilityState) {
-      els.aiCapabilityState.textContent = ready ? "AI 能力：可用" : "AI 能力：暂不可用";
+      els.aiCapabilityState.textContent = ready ? "已连接" : "暂不可用，请检查服务设置";
       els.aiCapabilityState.classList.toggle("is-ok", ready);
       els.aiCapabilityState.classList.toggle("is-error", !ready);
     }
     if (els.aiServiceLabel) {
       els.aiServiceLabel.textContent =
-        path === "byok" ? "服务：使用自己的 AI 服务" : "服务：兔机米提供（推荐）";
+        path === "byok" ? "自定义服务" : "由兔机米提供";
     }
     if (els.aiCapabilityByokFields) {
       els.aiCapabilityByokFields.hidden = path !== "byok";
@@ -6556,6 +6562,16 @@
   if (els.chatNew) {
     els.chatNew.addEventListener("click", () => {
       void createChatSession();
+    });
+  }
+
+  if (els.chatSidebarToggle && els.panelChat) {
+    els.chatSidebarToggle.addEventListener("click", () => {
+      const collapsed = !els.panelChat.classList.contains("chat-sidebar-collapsed");
+      els.panelChat.classList.toggle("chat-sidebar-collapsed", collapsed);
+      els.chatSidebarToggle.setAttribute("aria-expanded", String(!collapsed));
+      els.chatSidebarToggle.setAttribute("aria-label", collapsed ? "展开历史对话" : "收起历史对话");
+      els.chatSidebarToggle.textContent = collapsed ? "展开" : "收起";
     });
   }
 

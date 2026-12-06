@@ -1,0 +1,16 @@
+{
+  "name": "tujimi-paypal-sandbox-preflight",
+  "version": "0.0.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "Isolated merchant-side PayPal Sandbox connectivity and identity-boundary preflight",
+  "scripts": {
+    "test": "node --test sandbox.test.cjs merchant-order.test.cjs merchant-quote.test.cjs merchant-refund.test.cjs merchant-reconciliation.test.cjs webhook-verification.test.cjs real-webhook.test.cjs"
+  },
+  "dependencies": {
+    "@paypal/paypal-server-sdk": "2.5.0",
+    "axios": "1.22.0",
+    "buffer-crc32": "1.0.0",
+    "jose": "6.2.18"
+  }
+}

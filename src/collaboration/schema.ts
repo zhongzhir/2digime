@@ -5,6 +5,7 @@
  */
 import type { JobStatus } from '../work-runtime/execution-job';
 import type { CapabilityPermission } from '../capability/registration';
+import type { PaymentAuthorization } from '../authorization/payment-contract';
 
 /** 稳定主体引用（无部署位置、无 scheme 长期合同）。 */
 export interface SubjectRef {
@@ -44,6 +45,8 @@ export interface InteractionRequest {
 export interface AuthorizationScope {
   actions: Array<CapabilityPermission | string>;
   resourceRefs?: string[];
+  /** Exact per-purchase consent; generic execution grants cannot authorize payment. */
+  payment?: PaymentAuthorization;
 }
 
 export type GranteeRef =

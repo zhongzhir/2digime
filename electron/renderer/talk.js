@@ -1,8 +1,9 @@
 'use strict';
 /**
- * 与兔机米：统一产品表面。只投影 talk 命令。
+ * 对话：统一产品表面。只投影 talk 命令。
  */
 (function () {
+  const rendererScriptUrl = document.currentScript && document.currentScript.src;
   const pendingPaths = [];
   let contentContext = null;
   const TALK_TIMEOUT_NOTICE = '请求超时，模型在限定时间内没有返回。可重试。';
@@ -164,7 +165,7 @@
     if (brand) applyBrand(brand);
     else {
       const title = document.querySelector('#panel-chat .page-title');
-      if (title) title.textContent = '与兔机米';
+      if (title) title.textContent = '对话';
       const label = document.querySelector('label[for="chat-input"]');
       if (label) label.textContent = '告诉兔机米';
     }
@@ -371,6 +372,181 @@
 
   let lastView = { turns: [] };
 
+  function turnDateKey(value) {
+    const date = new Date(value || '');
+    if (!Number.isFinite(date.getTime())) return '';
+    const pad = (part) => String(part).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  }
+
+  function turnTime(value) {
+    const date = new Date(value || '');
+    if (!Number.isFinite(date.getTime())) return '';
+    return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  }
+
+  function appendDateDivider(list, dateKey) {
+    if (!dateKey) return;
+    const divider = document.createElement('li');
+    divider.className = 'chat-date-divider';
+    const label = document.createElement('span');
+    label.textContent = dateKey;
+    divider.appendChild(label);
+    list.appendChild(divider);
+  }
+
+  function createTurnElement(turn) {
+    const li = document.createElement('li');
+    const isAutomation = turn.origin === 'automation';
+    const isUser = turn.role === 'user' && !isAutomation;
+    li.className = isAutomation
+      ? 'chat-turn chat-turn-automation'
+      : isUser ? 'chat-turn chat-turn-user' : 'chat-turn chat-turn-assistant';
+
+    const avatar = isUser ? document.createElement('span') : document.createElement('img');
+    avatar.className = isUser ? 'talk-avatar talk-avatar-user ui-icon' : 'talk-avatar talk-avatar-assistant';
+    if (isUser) {
+      avatar.textContent = '\uE77B';
+      avatar.setAttribute('aria-hidden', 'true');
+    } else {
+      avatar.src = new URL('assets/brand-mark.svg', rendererScriptUrl || document.baseURI).href;
+      avatar.alt = '';
+      avatar.setAttribute('aria-hidden', 'true');
+    }
+    li.appendChild(avatar);
+
+    const meta = document.createElement('div');
+    meta.className = 'talk-turn-meta';
+    const role = document.createElement('p');
+    role.className = 'talk-role';
+    role.textContent = isAutomation ? '自动化' : isUser ? '你' : assistantRoleName;
+    meta.appendChild(role);
+    const time = turnTime(turn.at);
+    if (time) {
+      const timeEl = document.createElement('time');
+      timeEl.className = 'talk-time';
+      timeEl.dateTime = String(turn.at || '');
+      timeEl.textContent = time;
+      meta.appendChild(timeEl);
+    }
+    li.appendChild(meta);
+
+    const p = document.createElement('p');
+    p.className = 'chat-text';
+    p.textContent = turn.text || '';
+    li.appendChild(p);
+    for (const file of resultFiles(turn)) appendResultCard(li, file);
+    return li;
+  }
+
+  function createPaymentOfferElement(offer) {
+    const li = document.createElement('li');
+    li.className = 'talk-payment-offer';
+    li.setAttribute('aria-label', '沙箱报价');
+    const heading = document.createElement('p');
+    heading.className = 'talk-payment-offer-heading';
+    heading.textContent = '沙箱报价 · 尚未下单';
+    li.appendChild(heading);
+    const price = document.createElement('p');
+    price.className = 'talk-payment-offer-price';
+    price.textContent = `${offer.service} · ${offer.amount}`;
+    li.appendChild(price);
+    const merchant = document.createElement('p');
+    merchant.className = 'talk-payment-offer-detail';
+    merchant.textContent = `测试商家 ${offer.merchantId}`;
+    li.appendChild(merchant);
+    const terms = document.createElement('details');
+    terms.className = 'talk-payment-offer-terms';
+    const summary = document.createElement('summary');
+    summary.textContent = '交付和退款说明';
+    terms.appendChild(summary);
+    for (const text of [offer.deliveryTerms, offer.refundTerms]) {
+      const line = document.createElement('p');
+      line.textContent = text;
+      terms.appendChild(line);
+    }
+    li.appendChild(terms);
+    const expiry = document.createElement('p');
+    expiry.className = 'talk-payment-offer-detail';
+    const parsed = new Date(offer.expiresAt);
+    expiry.textContent = Number.isFinite(parsed.valueOf())
+      ? `有效至 ${parsed.toLocaleString('zh-CN')}` : '报价有效期未确认';
+    li.appendChild(expiry);
+    if (offer.canPurchase) {
+      const note = document.createElement('p');
+      note.className = 'talk-payment-offer-detail';
+      note.textContent = '仅限 PayPal 沙箱虚拟资金，不扣真钱。';
+      li.appendChild(note);
+      const pay = document.createElement('button');
+      pay.type = 'button';
+      pay.className = 'primary talk-payment-action';
+      pay.textContent = '前往测试付款';
+      pay.addEventListener('click', () => { void handlePaymentAction('confirm', offer.offerExecutionId); });
+      li.appendChild(pay);
+    }
+    return li;
+  }
+
+  function createPaymentAttemptElement(attempt) {
+    const li = document.createElement('li');
+    li.className = 'talk-payment-offer';
+    li.setAttribute('aria-label', '沙箱订单');
+    const title = document.createElement('p');
+    title.className = 'talk-payment-offer-heading';
+    title.textContent = '沙箱订单';
+    li.appendChild(title);
+    const detail = document.createElement('p');
+    detail.className = 'talk-payment-offer-price';
+    detail.textContent = `${attempt.service} · ${attempt.amount}`;
+    li.appendChild(detail);
+    const note = document.createElement('p');
+    note.className = 'talk-payment-offer-detail';
+    note.textContent = attempt.canCheck
+      ? '只查询这一笔测试订单，不会重新下单。'
+      : '测试商家暂未连接，连接后可继续查询这笔订单。';
+    li.appendChild(note);
+    if (attempt.canCheck) {
+      const reopen = document.createElement('button');
+      reopen.type = 'button';
+      reopen.className = 'ghost talk-payment-action';
+      reopen.textContent = '打开测试收银台';
+      reopen.addEventListener('click', () => { void handlePaymentAction('confirm', attempt.offerExecutionId); });
+      li.appendChild(reopen);
+      const check = document.createElement('button');
+      check.type = 'button';
+      check.className = 'ghost talk-payment-action';
+      check.textContent = '检查付款结果';
+      check.addEventListener('click', () => { void handlePaymentAction('status', attempt.offerExecutionId); });
+      li.appendChild(check);
+    }
+    return li;
+  }
+
+  function createPaymentRefundElement(refund) {
+    const li = document.createElement('li');
+    li.className = 'talk-payment-offer';
+    li.setAttribute('aria-label', '测试退款');
+    const title = document.createElement('p');
+    title.className = 'talk-payment-offer-heading';
+    title.textContent = refund.status === 'refunded' ? '测试退款已完成'
+      : refund.status === 'requested' ? '测试退款申请已提交' : '测试订单可申请退款';
+    li.appendChild(title);
+    const detail = document.createElement('p');
+    detail.className = 'talk-payment-offer-detail';
+    detail.textContent = '仅退回 PayPal 沙箱虚拟资金 USD 1.00。';
+    li.appendChild(detail);
+    if (refund.canUse && refund.status !== 'refunded') {
+      const action = document.createElement('button');
+      action.type = 'button';
+      action.className = 'ghost talk-payment-action';
+      action.textContent = refund.status === 'requested' ? '检查退款结果' : '申请测试退款';
+      action.addEventListener('click', () => { void handlePaymentAction(
+        refund.status === 'requested' ? 'refund_status' : 'refund', refund.offerExecutionId); });
+      li.appendChild(action);
+    }
+    return li;
+  }
+
   function renderView(view, pending) {
     const list = $('chat-turns');
     const empty = $('chat-empty');
@@ -378,47 +554,35 @@
     if (view) lastView = view;
     list.textContent = '';
     const turns = (lastView && lastView.turns) || [];
+    let currentDate = '';
     for (const turn of turns) {
-      const li = document.createElement('li');
-      li.className = turn.origin === 'automation'
-        ? 'chat-turn chat-turn-automation'
-        : turn.role === 'user' ? 'chat-turn chat-turn-user' : 'chat-turn chat-turn-assistant';
-      const role = document.createElement('p');
-      role.className = 'talk-role';
-      role.textContent = turn.origin === 'automation' ? '自动化' : turn.role === 'user' ? '你' : assistantRoleName;
-      li.appendChild(role);
-      const p = document.createElement('p');
-      p.className = 'chat-text';
-      p.textContent = turn.text || '';
-      li.appendChild(p);
-      for (const file of resultFiles(turn)) appendResultCard(li, file);
-      list.appendChild(li);
+      const dateKey = turnDateKey(turn.at);
+      if (dateKey && dateKey !== currentDate) {
+        appendDateDivider(list, dateKey);
+        currentDate = dateKey;
+      }
+      list.appendChild(createTurnElement(turn));
+    }
+    if (!pending && lastView && lastView.paymentOffer) {
+      list.appendChild(createPaymentOfferElement(lastView.paymentOffer));
+    }
+    if (!pending && lastView && lastView.paymentAttempt) {
+      list.appendChild(createPaymentAttemptElement(lastView.paymentAttempt));
+    }
+    if (!pending && lastView && lastView.paymentRefund) {
+      list.appendChild(createPaymentRefundElement(lastView.paymentRefund));
     }
     if (pending && pending.userText) {
-      const userLi = document.createElement('li');
-      userLi.className = 'chat-turn chat-turn-user';
-      const role = document.createElement('p');
-      role.className = 'talk-role';
-      role.textContent = '你';
-      userLi.appendChild(role);
-      const p = document.createElement('p');
-      p.className = 'chat-text';
-      p.textContent = pending.userText;
-      userLi.appendChild(p);
-      list.appendChild(userLi);
+      const pendingAt = new Date().toISOString();
+      const pendingDate = turnDateKey(pendingAt);
+      if (pendingDate && pendingDate !== currentDate) appendDateDivider(list, pendingDate);
+      list.appendChild(createTurnElement({ role: 'user', text: pending.userText, at: pendingAt }));
       if (!pending.failed) {
-        const wait = document.createElement('li');
-        wait.className = 'chat-turn chat-turn-assistant talk-processing';
+        const wait = createTurnElement({ role: 'assistant', text: pending.doingText || DOING_TEXT, at: pendingAt });
+        wait.classList.add('talk-processing');
         wait.setAttribute('data-talk-processing', '1');
-        const waitRole = document.createElement('p');
-        waitRole.className = 'talk-role';
-        waitRole.textContent = assistantRoleName;
-        wait.appendChild(waitRole);
-        const waitText = document.createElement('p');
-        waitText.className = 'chat-text';
+        const waitText = wait.querySelector('.chat-text');
         waitText.setAttribute('data-talk-doing', '1');
-        waitText.textContent = pending.doingText || DOING_TEXT;
-        wait.appendChild(waitText);
         list.appendChild(wait);
       }
     }
@@ -468,6 +632,30 @@
       throw new Error('应用命令通道不可用');
     }
     return client.invoke('talk', payload);
+  }
+
+  async function handlePaymentAction(kind, offerExecutionId) {
+    if (sending || !offerExecutionId) return;
+    const sessionAtClick = await currentSessionId();
+    const epoch = viewEpoch;
+    sending = true;
+    const buttons = document.querySelectorAll('.talk-payment-action');
+    buttons.forEach(button => { button.disabled = true; });
+    setNotice(kind === 'confirm' ? '正在准备测试收银台…'
+      : kind === 'status' ? '正在核对这笔测试订单…' : '正在核对测试退款…');
+    try {
+      const result = await invokeTalk({ paymentAction: { kind, offerExecutionId } });
+      if (epoch !== viewEpoch || (sessionAtClick && sessionAtClick !== await currentSessionId())) return;
+      renderView(result && result.view);
+    } catch (err) {
+      if (epoch === viewEpoch) {
+        await refresh();
+        setNotice(facingError(err));
+      }
+    } finally {
+      sending = false;
+      buttons.forEach(button => { button.disabled = false; });
+    }
   }
 
   async function refresh() {
