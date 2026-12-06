@@ -1,24 +1,26 @@
 # 03 — CURRENT PLAN
 
 **状态：** `current_authority / only_execution_plan`
-**日期：** 2026-12-05
+**日期：** 2026-12-06
 **性质：** 当前唯一执行计划。旧 roadmap、execution index、context 文首指针、01A baseline 附录中的「下一步」均不得再当 current plan。
 
 开始任何实现前读 AGENTS.md 所列四份文件。本文件只回答：现在做什么、按什么顺序、什么不准做、还有哪些未决冲突。
 
 ---
 
-## 0. 当前覆盖指针（2026-12-05）
+## 0. 当前覆盖指针（2026-12-06）
 
 **任务名：** `PRODUCT-FOUNDATION-NEXT-01`
 
-**状态：** `BATCH_1_4_SANDBOX_ENGINEERING_PASS / PUBLIC_ALPHA_0_4_0_RELEASE_IN_PROGRESS / PRODUCTION_IDENTITY_AND_PAYMENT_CLOSED`
+**状态：** `BATCH_1_4_SANDBOX_ENGINEERING_PASS / PUBLIC_ALPHA_0_4_0_PUBLISHED / PRODUCTION_IDENTITY_AND_PAYMENT_CLOSED`
 
 **详细计划：** [`../plans/PRODUCT-FOUNDATION-NEXT-01.md`](../plans/PRODUCT-FOUNDATION-NEXT-01.md)
 
 **开发基线：** `v0.3.1-public-alpha.1` / `3d3e6426b03c025996d5fa40e1ebd1ddff76e048`。本任务从已发布 0.3.1 源码继续小步实施；不回到冻结 legacy 工作区，也不把旧分支未提交内容作为权威。
 
 **2026-12-06 Owner 新指令：** 完成本轮整体验收后发布，再考虑新开发任务。该指令仅覆盖本批不升版本、不提交、不 push、不发布的旧限制，允许准备和发布 Windows Public Alpha 0.4.0；不授权真实付费、生产账号/金融服务开放或数字人民币接入。开发验收与公开安装版功能边界见 [0.4.0 验收记录](../releases/PUBLIC-ALPHA-0.4.0-ACCEPTANCE.md)。
+
+**发布收口：** `v0.4.0-public-alpha.1` 已发布，官网 `/download/` 已更新并从公网验收。安装包与 ZIP 的远端 SHA-256 和本地一致；正式站工作流通过。全量旧测试仍未绿，生产身份与支付仍关闭。下一项开发须在本轮发布后另行确定，不据此自动开放线上服务。
 
 ### 2026-12-03 Owner 裁决
 
