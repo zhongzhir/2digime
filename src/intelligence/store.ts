@@ -124,6 +124,27 @@ export async function writeThread(packageRoot: string, thread: TalkThread): Prom
   await atomicWriteFile(file, `${JSON.stringify(thread, null, 2)}\n`, { allowUnlinkFallback: false });
 }
 
+/** A merchant write may follow only after the exact Talk intent is durable and readable. */
+export async function persistTalkPaymentAttempt(
+  packageRoot: string,
+  thread: TalkThread,
+  expected: { grantId: string; quoteDigest: string; orderKey: string },
+  now: string,
+): Promise<void> {
+  const matching = thread.executions.filter(e => e.payment?.attempt?.orderKey === expected.orderKey);
+  if (matching.length !== 1 || matching[0]?.payment?.attempt?.grantId !== expected.grantId
+    || matching[0]?.payment?.attempt?.quoteDigest !== expected.quoteDigest) {
+    throw new Error('payment_contract:attempt_mismatch');
+  }
+  await writeThread(packageRoot, thread);
+  const stored = await readThread(packageRoot, now, thread.threadId);
+  const saved = stored.executions.filter(e => e.payment?.attempt?.orderKey === expected.orderKey);
+  if (saved.length !== 1 || saved[0]?.payment?.attempt?.grantId !== expected.grantId
+    || saved[0]?.payment?.attempt?.quoteDigest !== expected.quoteDigest) {
+    throw new Error('payment_contract:attempt_not_durable');
+  }
+}
+
 /** 同一Thread的目标动作：先原子保存并回读，成功事实不早于落盘。 */
 export async function persistDiscoveryGoalUpdate(
   packageRoot: string, thread: TalkThread, update: { request?: string; revoke?: boolean }, now: string,

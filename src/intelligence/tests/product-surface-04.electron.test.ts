@@ -47,7 +47,7 @@ async function assertProductNav(page: Page): Promise<void> {
   await page.locator('#panel-chat').waitFor({ state: 'visible', timeout: 20_000 });
   await page.locator('#nav-subject').waitFor({ state: 'visible', timeout: 10_000 });
   await page.locator('#nav-settings').waitFor({ state: 'visible', timeout: 10_000 });
-  assert.equal((await navChat.innerText()).trim(), '与兔机米');
+  assert.equal((await navChat.innerText()).trim(), '对话');
   assert.equal((await page.locator('#nav-discover').innerText()).trim(), '发现');
   assert.equal(await page.locator('#nav-work').isVisible().catch(() => false), false);
   assert.equal(await page.locator('#nav-collab').isVisible().catch(() => false), false);
@@ -100,27 +100,14 @@ test('Electron：统一产品表面导航与同一入口 A/B/C/D/E', { timeout: 
     await harness.page.locator('#nav-settings').click();
     await harness.page.locator('#view-settings').waitFor({ state: 'visible', timeout: 15_000 });
     const settingsCopy = await harness.page.locator('#view-settings').innerText();
-    assert.match(settingsCopy, /AI 连接|联网发现|高级/);
+    assert.match(settingsCopy, /AI 能力|更换 AI 服务/);
     assert.equal(/Relay URL|OpenCode|Codex|MCP|capability registry/i.test(settingsCopy), false);
     assert.equal(
       await harness.page.evaluate(`!!document.querySelector('#settings-advanced') && document.querySelector('#settings-advanced').open`),
       false,
     );
-    await harness.page.locator('#btn-settings-back').click();
-    await harness.page.locator('#view-shell').waitFor({ state: 'visible', timeout: 15_000 });
     await harness.page.locator('#nav-chat').click();
-    await assertProductNav(harness.page);
-
-    await harness.page.locator('#btn-open-help').click();
-    await harness.page.locator('#view-help').waitFor({ state: 'visible', timeout: 10_000 });
-    const help = await harness.page.locator('#view-help').innerText();
-    assert.match(help, /与兔机米/);
-    assert.match(help, /数字之我/);
-    assert.match(help, /我的/);
-    assert.equal(help.includes('转为任务'), false);
-    assert.equal(help.includes('点「转为任务」'), false);
-    await harness.page.locator('#btn-help-back').click();
-    await harness.page.locator('#view-shell').waitFor({ state: 'visible', timeout: 10_000 });
+    await harness.page.locator('#view-shell').waitFor({ state: 'visible', timeout: 15_000 });
     await assertProductNav(harness.page);
 
     await sendTalk(harness.page, '你现在了解我什么？');

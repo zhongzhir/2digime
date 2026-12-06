@@ -47,7 +47,7 @@ function latestCandidate() {
 
 function shouldSkipProfilePath(relative) {
   const parts = relative.split(path.sep);
-  const volatileDirs = new Set(['Cache', 'Code Cache', 'GPUCache', 'DawnCache', 'Crashpad']);
+  const volatileDirs = new Set(['Cache', 'Code Cache', 'GPUCache', 'DawnCache', 'DawnGraphiteCache', 'DawnWebGPUCache', 'Crashpad']);
   if (parts.some((part) => volatileDirs.has(part))) return true;
   const name = parts[parts.length - 1] || '';
   return name === 'LOCK' || name === 'LOG' || name === 'LOG.old' || name.startsWith('Singleton');

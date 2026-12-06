@@ -1,5 +1,5 @@
 import { promises as fs } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import * as path from 'node:path';
 import { JsonObjectStore } from '../infrastructure/json-store';
 import { AutomationService } from '../automation/automation-service';
@@ -81,6 +81,10 @@ import { InMemoryEventBus } from '../work-runtime/event-bus';
 import { WorkRuntime } from '../work-runtime/job-runner';
 import type { SubjectSelectionResult } from '../work-runtime/job-runner';
 import { SubjectService } from '../subject-core/subject-service';
+import type {
+  TujimiIdentityDesktopClient,
+  TujimiIdentityDesktopClientFactory,
+} from '../identity/tujimi-identity-desktop';
 import { selectSubjectInjection } from '../subject-core/experience-selector';
 import {
   resolveSubjectUnderstandingRuntime,
@@ -154,6 +158,7 @@ import {
   currentConversationFilePathSync,
   deleteConversationSessionSync,
   listConversationSessionsSync,
+  listPeerConversationSessions,
   moveConversationSessionSync,
   openConversationSessionSync,
   removeConversationProjectSync,
@@ -192,11 +197,18 @@ import { providerCredentialKey } from '../infrastructure/secret-store';
 import { DigitalSelfService } from '../subject-core/digital-self';
 import type { DigitalSelfChatFn } from '../subject-core/digital-self/interpret';
 import {
+  exportPortableDigitalSelfPackage,
+  inspectPortableDigitalSelfPackage,
+  restorePortableDigitalSelfPackage,
+} from '../subject-core/digital-self/portable-package';
+import {
   TalkService,
   agentsFromRegistry,
   resolveAuthorizedWorkingDirectory,
 } from '../intelligence';
 import { readThread, writeThread } from '../intelligence/store';
+import { projectSandboxQuoteOffer, projectSandboxPaymentAttempt, projectSandboxRefund,
+  sandboxPurchaseEndpoints, sandboxRefundEndpoints } from '../intelligence/paypal-sandbox-quote';
 import type { ProfessionalAgent, TalkChatFn } from '../intelligence';
 import { formatSelfContext, selectSelfContext } from '../intelligence/self-context';
 import { readDigitalSelf } from '../subject-core/digital-self/store';
@@ -454,6 +466,8 @@ export interface DigitalMeRuntimeOptions {
   contentOpenMediaFetch?: typeof safePublicHttpGet | false;
   /** 测试注入专业能力；未提供时从当前已连接 registry 生成自然语言可调用表。 */
   talkProfessionals?: ProfessionalAgent[];
+  /** Explicit development Sandbox quote connection; never a payment executor. */
+  paypalSandboxQuoteConnection?: import('../intelligence/paypal-sandbox-quote').SandboxQuoteConnection;
   /** Talk 需要写盘时向主人确认一次文件夹访问。未提供则无法弹出授权。 */
   requestFolderAccess?: (input: { path: string; label: string }) => Promise<boolean>;
   /**
@@ -467,6 +481,8 @@ export interface DigitalMeRuntimeOptions {
    * 不得靠对方 runtime.drain() 或打开对方 Package。
    */
   autonomousCollabReceive?: boolean;
+  /** 可选的账号/兔机米号桌面桥；未配置时产品诚实保持“尚未开通”。 */
+  tujimiIdentityClientFactory?: TujimiIdentityDesktopClientFactory;
 }
 
 async function readPersonalFeedIds(packageRoot: string): Promise<string[]> {
@@ -541,6 +557,8 @@ export class DigitalMeRuntime {
   /** 后台已经排好、等待当前唯一 Feed 队列耗尽后提交的下一段。 */
   private readyPersonalSupply: PersonalFeedPrefetch | null = null;
   private searchAbort = new AbortController();
+  private tujimiIdentityClient: TujimiIdentityDesktopClient | null = null;
+  private tujimiIdentityPackageRoot = '';
 
   constructor(options: DigitalMeRuntimeOptions = {}) {
     this.options = options;
@@ -581,6 +599,134 @@ export class DigitalMeRuntime {
   async digitalSelf(
     input: CommandMap['digitalSelf']['input'],
   ): Promise<CommandMap['digitalSelf']['output']> {
+    if (input.action === 'tujimiIdCancelLogin') {
+      const pkg = this.subject.requireActive();
+      const client = await this.getTujimiIdentityClient();
+      if (!client) throw new Error('兔机米账号开发沙箱尚未配置');
+      await client.cancelLogin({ flowId: String(input.tujimiIdFlowId || ''), subjectId: pkg.id });
+      return { view: (await this.getDigitalSelfService().invoke({ action: 'read' })).view };
+    }
+    if (input.action === 'tujimiIdStartLogin') {
+      const pkg = this.subject.requireActive();
+      const client = await this.getTujimiIdentityClient();
+      if (!client) throw new Error('兔机米账号开发沙箱尚未配置');
+      const started = await client.startLogin({
+        subjectId: pkg.id,
+        ...(input.tujimiIdHandle === undefined ? {} : { handle: String(input.tujimiIdHandle) }),
+        now: nowIso(),
+      });
+      return {
+        view: (await this.getDigitalSelfService().invoke({ action: 'read' })).view,
+        tujimiIdClaim: started,
+      };
+    }
+    if (input.action === 'tujimiIdFinishLogin') {
+      const pkg = this.subject.requireActive();
+      const client = await this.getTujimiIdentityClient();
+      if (!client) throw new Error('兔机米账号开发沙箱尚未配置');
+      const identityLayers = await client.finishLogin({
+        flowId: String(input.tujimiIdFlowId || ''),
+        subjectId: pkg.id,
+        identity: pkg.identity,
+      });
+      const overview = await this.subject.getOverview({});
+      return {
+        view: (await this.getDigitalSelfService().invoke({ action: 'read' })).view,
+        identity: {
+          displayName: overview.displayName,
+          identityLayers,
+          tujimiIdentity: client.availability(),
+          ...(overview.username ? { username: overview.username } : {}),
+          ...(overview.bio ? { bio: overview.bio } : {}),
+          ...(overview.email ? { email: overview.email } : {}),
+          ...(overview.phone ? { phone: overview.phone } : {}),
+          ...(overview.avatarDataUrl ? { avatarDataUrl: overview.avatarDataUrl } : {}),
+        },
+      };
+    }
+    if (input.action === 'export') {
+      const pkg = this.subject.requireActive();
+      const targetDir = String(input.targetDir || '').trim();
+      if (!targetDir) throw new Error('请选择保存数字之我数据包的文件夹。');
+      const digitalSelf = await readDigitalSelf(pkg.rootDir, pkg.id, nowIso());
+      const grants = await listActiveFilesystemGrants(pkg.rootDir);
+      const exported = await exportPortableDigitalSelfPackage({
+        packageRoot: pkg.rootDir,
+        subjectId: pkg.id,
+        identity: pkg.identity,
+        digitalSelf,
+        authorizationReferences: grants.map((grant) => ({
+          id: grant.id,
+          kind: 'local-filesystem' as const,
+          grantedAt: grant.grantedAt,
+        })),
+        targetDir,
+        exportedAt: nowIso(),
+      });
+      return {
+        view: (await this.getDigitalSelfService().invoke({ action: 'read' })).view,
+        exportPath: exported.filePath,
+        portability: exported.preview,
+      };
+    }
+    if (input.action === 'inspectRestore') {
+      const filePath = String(input.filePath || '').trim();
+      if (!filePath) throw new Error('请选择一份数字之我数据包。');
+      const inspected = await inspectPortableDigitalSelfPackage(filePath);
+      return {
+        view: (await this.getDigitalSelfService().invoke({ action: 'read' })).view,
+        portability: inspected.preview,
+      };
+    }
+    if (input.action === 'restore') {
+      const filePath = String(input.filePath || '').trim();
+      const parentDir = path.resolve(String(input.targetDir || '').trim());
+      if (!filePath || !String(input.targetDir || '').trim()) {
+        throw new Error('恢复需要有效的数据包和目标文件夹。');
+      }
+      const parentStat = await fs.stat(parentDir);
+      if (!parentStat.isDirectory()) throw new Error('恢复目标需要是一个文件夹。');
+      const inspected = await inspectPortableDigitalSelfPackage(filePath);
+      const stamp = nowIso().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z').replace('T', '-');
+      const restoreSuffix = randomBytes(4).toString('hex');
+      const targetDir = path.join(parentDir, `兔机米-数字之我恢复-${stamp}-${restoreSuffix}`);
+      try {
+        await fs.access(targetDir);
+        throw new Error('恢复目录冲突，请重试。');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+      const sibling = this.createSiblingRuntime();
+      try {
+        const created = await sibling.createPackage({
+          displayName: inspected.package.subject.identity.displayName,
+          targetDir,
+        });
+        const identity = inspected.package.subject.identity;
+        await sibling.digitalSelf({
+          action: 'identityUpdate',
+          displayName: identity.displayName,
+          ...(identity.username ? { username: identity.username } : {}),
+          ...(identity.bio ? { bio: identity.bio } : {}),
+          ...(identity.email ? { email: identity.email } : {}),
+          ...(identity.phone ? { phone: identity.phone } : {}),
+        });
+        const preview = await restorePortableDigitalSelfPackage({
+          filePath,
+          targetPackageRoot: targetDir,
+          targetSubjectId: created.subjectId,
+          restoredAt: nowIso(),
+        });
+        return {
+          view: (await this.getDigitalSelfService().invoke({ action: 'read' })).view,
+          restorePath: targetDir,
+          portability: preview,
+        };
+      } catch (error) {
+        await fs.rm(targetDir, { recursive: true, force: true }).catch(() => undefined);
+        throw error;
+      }
+    }
     if (input.action === 'identityUpdate') {
       const identity = await this.subject.updateIdentity({
         ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
@@ -590,9 +736,25 @@ export class DigitalMeRuntime {
         ...(input.phone !== undefined ? { phone: input.phone } : {}),
         ...(input.avatarFilePath !== undefined ? { avatarFilePath: input.avatarFilePath } : {}),
       });
+      const pkg = this.subject.requireActive();
+      const client = await this.getTujimiIdentityClient();
+      if (client) {
+        try {
+          identity.identityLayers = await client.project({
+            subjectId: pkg.id,
+            identity: pkg.identity,
+            now: nowIso(),
+          });
+        } catch {
+          // 资料保存成功不应被账号状态读取失败回滚；页面下次刷新会明确显示读取失败。
+        }
+      }
       return {
         view: (await this.getDigitalSelfService().invoke({ action: 'read' })).view,
-        identity,
+        identity: {
+          ...identity,
+          ...(client ? { tujimiIdentity: client.availability() } : {}),
+        },
       };
     }
     const automationActions = new Set([
@@ -723,12 +885,123 @@ export class DigitalMeRuntime {
     const previousRequestId = this.activeTalkRequestId;
     this.activeTalkRequestId = requestId;
     try {
+    if (input.paymentAction) {
+      const action = input.paymentAction;
+      if (input.text || input.contextPaths?.length || input.contentIds?.length
+        || !['confirm', 'status', 'refund', 'refund_status'].includes(action.kind)
+        || typeof action.offerExecutionId !== 'string') throw new Error('payment_contract:invalid_action');
+      const connection = this.options.paypalSandboxQuoteConnection;
+      const active = this.subject.getActive();
+      if (action.kind === 'refund' || action.kind === 'refund_status') {
+        if (!connection || !active) throw new Error('payment_refund:sandbox_unavailable');
+        const endpoints = sandboxRefundEndpoints(connection);
+        if (!endpoints) throw new Error('payment_refund:invalid_merchant_connection');
+        const prepared = await this.getTalkService().prepareSandboxRefundRequest({
+          offerExecutionId: action.offerExecutionId, connection,
+          queryOnly: action.kind === 'refund_status',
+        });
+        const endpoint = action.kind === 'refund' ? endpoints.refund : endpoints.status;
+        const response = await fetch(endpoint.href, { method: 'POST', redirect: 'manual',
+          signal: AbortSignal.timeout(15_000), headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ compactJws: prepared.quote.evidence.compactJws,
+            grant: prepared.grant, attempt: prepared.attempt,
+            proofThread: prepared.proofThread, buyerSubjectId: prepared.subjectId,
+            resultEvidence: prepared.resultEvidence, refundRequest: prepared.refundRequest }),
+        });
+        if (response.status !== 200 || Number(response.headers.get('content-length') || 0) > 4096) {
+          throw new Error('payment_refund:merchant_unavailable');
+        }
+        const raw = await response.text();
+        if (raw.length > 4096) throw new Error('payment_refund:merchant_response_invalid');
+        const result = JSON.parse(raw) as { status?: string; refundEvidence?: string };
+        if (!['not_requested', 'pending', 'refunded', 'failed', 'unknown'].includes(result.status || '')) {
+          throw new Error('payment_refund:merchant_response_invalid');
+        }
+        if (result.status === 'refunded') {
+          if (typeof result.refundEvidence !== 'string') throw new Error('payment_refund:result_proof_missing');
+          await this.getTalkService().recordSandboxRefundResult({
+            offerExecutionId: action.offerExecutionId, compactJws: result.refundEvidence, connection });
+        }
+        const view = (await this.getTalkService().invoke({})).view;
+        const updated = await readThread(active.rootDir, nowIso(), prepared.threadId);
+        const projection = await projectSandboxRefund(updated, connection, active.id, nowIso());
+        if (projection) view.paymentRefund = projection;
+        view.notice = result.status === 'refunded' ? '测试退款已核实。'
+          : result.status === 'unknown' ? '退款结果暂不确定，请稍后查询原单。'
+          : result.status === 'failed' ? '测试退款未完成，请联系测试商家。'
+          : '已向测试商家申请退款，正在确认结果。';
+        return { view, paymentRefund: { status: result.status as
+          'not_requested' | 'pending' | 'refunded' | 'failed' | 'unknown' } };
+      }
+      if (!connection?.purchaseUrl || !connection.statusUrl || !active) {
+        throw new Error('payment_contract:sandbox_unavailable');
+      }
+      const endpoints = sandboxPurchaseEndpoints(connection);
+      if (!endpoints) throw new Error('payment_contract:invalid_merchant_connection');
+      const confirmed = await this.getTalkService().confirmSandboxPaymentOffer({
+        offerExecutionId: action.offerExecutionId, connection,
+        queryOnly: action.kind === 'status',
+      });
+      const endpoint = confirmed.kind === 'query_original' || action.kind === 'status'
+        ? endpoints.status : endpoints.purchase;
+      const response = await fetch(endpoint.href, { method: 'POST', redirect: 'manual',
+        signal: AbortSignal.timeout(15_000), headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ compactJws: confirmed.quote.evidence.compactJws,
+          grant: confirmed.grant, attempt: confirmed.attempt,
+          proofThread: confirmed.proofThread, buyerSubjectId: confirmed.subjectId }),
+      });
+      if (response.status !== 200 || Number(response.headers.get('content-length') || 0) > 4096) {
+        throw new Error('payment_contract:merchant_unavailable');
+      }
+      const raw = await response.text();
+      if (raw.length > 4096) throw new Error('payment_contract:merchant_response_invalid');
+      const result = JSON.parse(raw) as { status?: string; approvalUrl?: string; resultEvidence?: string };
+      if (!['created', 'awaiting_buyer', 'approved', 'paid', 'closed', 'unknown'].includes(result.status || '')) {
+        throw new Error('payment_contract:merchant_response_invalid');
+      }
+      if (result.approvalUrl) {
+        const checkout = new URL(result.approvalUrl);
+        if (checkout.protocol !== 'https:' || checkout.hostname !== 'www.sandbox.paypal.com'
+          || checkout.username || checkout.password || checkout.hash) {
+          throw new Error('payment_contract:checkout_rejected');
+        }
+      }
+      if (result.status === 'paid') {
+        if (typeof result.resultEvidence !== 'string') throw new Error('payment_contract:result_proof_missing');
+        await this.getTalkService().recordSandboxPaymentResult({ offerExecutionId: action.offerExecutionId,
+          compactJws: result.resultEvidence, connection });
+      }
+      const view = (await this.getTalkService().invoke({})).view;
+      const updated = await readThread(active.rootDir, nowIso(), confirmed.threadId);
+      const paymentAttempt = await projectSandboxPaymentAttempt(updated, connection, active.id);
+      if (paymentAttempt) view.paymentAttempt = paymentAttempt;
+      const paymentRefund = await projectSandboxRefund(updated, connection, active.id, nowIso());
+      if (paymentRefund) view.paymentRefund = paymentRefund;
+      view.notice = result.status === 'paid' ? '测试付款已核实，文件已交付。'
+        : result.status === 'unknown' ? '订单结果暂不确定，请稍后检查原单。'
+        : result.status === 'closed' ? '这笔沙箱订单已关闭。'
+        : '已准备沙箱订单；请在 PayPal 测试收银台操作。';
+      return { view, paymentCheckout: { status: result.status as 'created' | 'awaiting_buyer' | 'approved' | 'paid' | 'closed' | 'unknown',
+        ...(result.approvalUrl ? { approvalUrl: result.approvalUrl } : {}) } };
+    }
     const pkg = this.subject.getActive();
     if (!pkg) return this.getTalkService().invoke(input, externalSignal || this.talkAbortSignal);
     if (!input.contentIds?.length) {
       const threadId = listConversationSessionsSync(pkg.rootDir).currentId;
       const before = (await readThread(pkg.rootDir, nowIso(), threadId)).discoveryGoal?.request;
       const result = await this.getTalkService().invoke(input, externalSignal || this.talkAbortSignal);
+      if (this.options.paypalSandboxQuoteConnection) {
+        const updated = await readThread(pkg.rootDir, nowIso(), threadId);
+        const paymentOffer = await projectSandboxQuoteOffer(updated,
+          this.options.paypalSandboxQuoteConnection, pkg.id, nowIso());
+        if (paymentOffer) result.view.paymentOffer = paymentOffer;
+        const paymentAttempt = await projectSandboxPaymentAttempt(updated,
+          this.options.paypalSandboxQuoteConnection, pkg.id);
+        if (paymentAttempt) result.view.paymentAttempt = paymentAttempt;
+        const paymentRefund = await projectSandboxRefund(updated,
+          this.options.paypalSandboxQuoteConnection, pkg.id, nowIso());
+        if (paymentRefund) result.view.paymentRefund = paymentRefund;
+      }
       const after = (await readThread(pkg.rootDir, nowIso(), threadId)).discoveryGoal?.request;
       if (before && before !== after) {
         this.lastIntentView = null;
@@ -760,7 +1033,20 @@ export class DigitalMeRuntime {
     });
     // 关联后不让旧 steer 成为另一份有效条件。
     await this.reverseSteerPreference(pkg.rootDir);
-    return this.getTalkService().invoke({ ...input, discoveryGoal }, externalSignal || this.talkAbortSignal);
+    const result = await this.getTalkService().invoke({ ...input, discoveryGoal }, externalSignal || this.talkAbortSignal);
+    if (this.options.paypalSandboxQuoteConnection) {
+      const updated = await readThread(pkg.rootDir, nowIso(), threadId);
+      const paymentOffer = await projectSandboxQuoteOffer(updated,
+        this.options.paypalSandboxQuoteConnection, pkg.id, nowIso());
+      if (paymentOffer) result.view.paymentOffer = paymentOffer;
+      const paymentAttempt = await projectSandboxPaymentAttempt(updated,
+        this.options.paypalSandboxQuoteConnection, pkg.id);
+      if (paymentAttempt) result.view.paymentAttempt = paymentAttempt;
+      const paymentRefund = await projectSandboxRefund(updated,
+        this.options.paypalSandboxQuoteConnection, pkg.id, nowIso());
+      if (paymentRefund) result.view.paymentRefund = paymentRefund;
+    }
+    return result;
     } finally {
       if (this.activeTalkRequestId === requestId) this.activeTalkRequestId = previousRequestId;
     }
@@ -3344,11 +3630,17 @@ export class DigitalMeRuntime {
         (pkg, turn) => {
           if (this.options.talkProfessionals) return this.options.talkProfessionals;
           const authorizedWorkingDirectory = resolveAuthorizedWorkingDirectory(turn?.contextPaths);
-          return agentsFromRegistry(this.registry, {
+          const agents = agentsFromRegistry(this.registry, {
             subjectId: pkg.subjectId,
             ...(this.options.secrets ? { secrets: this.options.secrets } : {}),
             ...(authorizedWorkingDirectory ? { authorizedWorkingDirectory } : {}),
           });
+          if (this.options.paypalSandboxQuoteConnection) {
+            // eslint-disable-next-line @typescript-eslint/no-require-imports
+            const { createSandboxQuoteProfessional } = require('../intelligence/paypal-sandbox-quote') as typeof import('../intelligence/paypal-sandbox-quote');
+            agents.push(createSandboxQuoteProfessional(this.options.paypalSandboxQuoteConnection, pkg.subjectId));
+          }
+          return agents;
         },
         nowIso,
         async (pkg) => {
@@ -3842,7 +4134,31 @@ export class DigitalMeRuntime {
   }
 
   async getOverview(input: CommandMap['subject.getOverview']['input'] = {}) {
-    const overview = await this.subject.getOverview(input);
+    let overview = await this.subject.getOverview(input);
+    const identityClient = await this.getTujimiIdentityClient();
+    if (identityClient) {
+      try {
+        overview = {
+          ...overview,
+          identityLayers: await identityClient.project({
+            subjectId: overview.subjectId,
+            identity: this.subject.requireActive().identity,
+            now: nowIso(),
+          }),
+          tujimiIdentity: identityClient.availability(),
+        };
+      } catch {
+        overview = {
+          ...overview,
+          tujimiIdentity: { ...identityClient.availability(), readFailed: true },
+        };
+      }
+    } else {
+      overview = {
+        ...overview,
+        tujimiIdentity: { available: false, environment: 'not_configured' },
+      };
+    }
     try {
       const growth = await this.buildGrowthSnapshot();
       return { ...overview, growth };
@@ -5053,6 +5369,76 @@ export class DigitalMeRuntime {
     const { processTransportInbox } = await import('../subject-comm/process-inbox');
     const { isRemoteEndpointRef } = await import('../subject-comm/endpoint');
     const cipher = resolveCommCipher();
+    // Contact decisions remain in the existing communication identity store.
+    if (['listContacts', 'receiveContactInvite', 'acceptContactInvite', 'rejectContactInvite',
+      'removeContact', 'blockContact', 'unblockContact', 'lookupContact', 'sendContactRequest', 'syncContacts',
+      'listMessages', 'sendMessage', 'stopMessage'].includes(input.action || '')) {
+      const { CommIdentityStore } = await import('../subject-comm/identity-store');
+      const { parseInvite, createInvite, inviteFingerprint } = await import('../subject-comm/invite');
+      const store = new CommIdentityStore(this.subject.requireActive().rootDir, cipher);
+      const identityClient = await this.getTujimiIdentityClient();
+      const network = identityClient?.contacts;
+      if (['listMessages', 'sendMessage', 'stopMessage'].includes(input.action || '')) {
+        if (!network) throw new Error('联系人服务暂未开启');
+        if (!input.contactSubjectId) throw new Error('请选择联系人');
+        let contactNotice = '';
+        if (input.action === 'sendMessage') {
+          await network.sendMessage(input.contactSubjectId, input.messageText || '', input.messageId || '')
+            .catch(error => { contactNotice = (error as Error).message; });
+        } else if (input.action === 'stopMessage') await network.stopMessage(input.contactSubjectId, input.messageId || '');
+        const messageView = await network.messages(input.contactSubjectId, input.messageReadThrough);
+        return { ok: !contactNotice, contactNotice, messageView,
+          messageSaved: Boolean(input.messageId && messageView.messages.some(m => m.id === input.messageId && m.direction === 'sent')) };
+      }
+      if (['lookupContact', 'sendContactRequest', 'syncContacts'].includes(input.action || '')) {
+        if (!network) throw new Error('联系人服务暂未开启');
+        if (input.action === 'lookupContact') {
+          return { ok: true, contactLookup: await network.lookup(input.contactHandle || '') };
+        }
+        let contactNotice = '';
+        if (input.action === 'sendContactRequest') {
+          await network.send(input.contactBinding || '').catch(error => { contactNotice = (error as Error).message; });
+        } else await network.sync().catch(error => { contactNotice = (error as Error).message; });
+        return { ok: !contactNotice, contactsOnline: true, contactNotice, contactBook: await network.snapshot() };
+      }
+      if (input.action === 'receiveContactInvite') {
+        if (!input.inviteJson || input.inviteJson.length > 16_384) throw new Error('请粘贴有效的邀请');
+        let raw: unknown;
+        try { raw = JSON.parse(input.inviteJson); } catch { throw new Error('邀请格式不正确，请重新复制'); }
+        const invite = parseInvite(raw);
+        if (!invite.createdAt || !Number.isFinite(Date.parse(invite.createdAt))) throw new Error('邀请日期无效，请对方重新生成');
+        const request = await store.receiveContactInvitation(invite.endpoint, invite.createdAt);
+        return { ok: true, contactRequest: request, safetyCode: inviteFingerprint(request.peer),
+          contactBook: await store.contactSnapshot() };
+      }
+      if (input.action === 'acceptContactInvite' || input.action === 'rejectContactInvite') {
+        if (!input.contactRequestId) throw new Error('请选择邀请');
+        const accepted = input.action === 'acceptContactInvite';
+        const online = (await store.onlineInvitations()).some(i => i.id === input.contactRequestId);
+        if (online) {
+          if (!network) throw new Error('联系人服务暂未开启');
+          let contactNotice = '';
+          await network.decide(input.contactRequestId, accepted).catch(error => { contactNotice = (error as Error).message; });
+          return { ok: !contactNotice, contactsOnline: true, contactNotice, contactBook: await network.snapshot() };
+        }
+        const request = await store.decideContactInvitation(input.contactRequestId, accepted ? 'accept' : 'reject');
+        const self = await store.getLocalProfile();
+        return { ok: true, contactRequest: request, contactBook: await store.contactSnapshot(),
+          ...(accepted && self ? { inviteJson: JSON.stringify(createInvite(self, new Date().toISOString())),
+            safetyCode: inviteFingerprint(self) } : {}) };
+      }
+      if (input.action === 'removeContact' || input.action === 'blockContact' || input.action === 'unblockContact') {
+        if (!input.contactSubjectId) throw new Error('请选择联系人');
+        const change = async () => {
+          if (input.action === 'unblockContact') await store.unblockContact(input.contactSubjectId!);
+          else await store.removeContact(input.contactSubjectId!, input.action === 'blockContact');
+        };
+        if (network) await network.exclusive(change); else await change();
+      }
+      return { ok: true, contactsOnline: Boolean(network),
+        ...(identityClient?.contactConnectionError ? { contactNotice: identityClient.contactConnectionError } : {}),
+        contactBook: network ? await network.snapshot() : await store.contactSnapshot() };
+    }
     const relay = await openRelayIfConfigured(this, cipher);
     const collabTransport = await getCollaborationTransport(this, cipher);
     const transport = collabTransport.asSubjectTransport();
@@ -5121,13 +5507,13 @@ export class DigitalMeRuntime {
     }
     if (action === 'createInvite') {
       const { CommIdentityStore } = await import('../subject-comm/identity-store');
-      const { createInvite } = await import('../subject-comm/invite');
+      const { createInvite, inviteFingerprint } = await import('../subject-comm/invite');
       const pkg = this.subject.requireActive();
       const store = new CommIdentityStore(pkg.rootDir, cipher);
       const self = await store.getLocalProfile();
       if (!self) throw new Error('请先连接 Relay');
       const invite = createInvite(self, new Date().toISOString());
-      return { ok: true, inviteJson: JSON.stringify(invite) };
+      return { ok: true, inviteJson: JSON.stringify(invite), safetyCode: inviteFingerprint(self) };
     }
     if (action === 'acceptInvite') {
       if (!input.inviteJson) throw new Error('acceptInvite requires inviteJson');
@@ -5480,6 +5866,22 @@ export class DigitalMeRuntime {
     this.detachSubjectNetwork?.();
     this.detachSubjectNetwork = null;
     await this.detachWorkRuntime();
+    await this.tujimiIdentityClient?.close().catch(() => undefined);
+    this.tujimiIdentityClient = null;
+    this.tujimiIdentityPackageRoot = '';
+  }
+
+  private async getTujimiIdentityClient(): Promise<TujimiIdentityDesktopClient | null> {
+    const factory = this.options.tujimiIdentityClientFactory;
+    const pkg = this.subject.getActive();
+    if (!factory || !pkg) return null;
+    if (this.tujimiIdentityClient && this.tujimiIdentityPackageRoot === pkg.rootDir) {
+      return this.tujimiIdentityClient;
+    }
+    await this.tujimiIdentityClient?.close().catch(() => undefined);
+    this.tujimiIdentityClient = factory.create(pkg.rootDir);
+    this.tujimiIdentityPackageRoot = pkg.rootDir;
+    return this.tujimiIdentityClient;
   }
 
   get workRuntime(): WorkRuntime {
@@ -5876,6 +6278,7 @@ export class DigitalMeRuntime {
     const pkg = this.subject.requireActive();
     const root = pkg.rootDir;
     const id = String(input.id || '').trim();
+    if (listPeerConversationSessions(root).some(s => s.id === id)) throw new Error('请从联系人管理这场对话');
     switch (input.op) {
       case 'rename':
         renameConversationSessionSync(root, id, String(input.title || ''));

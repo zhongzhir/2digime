@@ -5,18 +5,21 @@
 import { promises as fs } from 'node:fs';
 import * as fssync from 'node:fs';
 import * as path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash, randomUUID } from 'node:crypto';
 import { nowIso } from '../shared/ids';
 import {
   filterTurnsForUi,
   legacyConversationFilePath,
   readConversationRows,
   type ConversationTurn,
+  appendConversationRow, isPeerConversationRow, type PeerConversationRow,
 } from './conversation-transcript';
 
 export const CONVERSATION_SESSION_SCHEMA = 1 as const;
 
 export interface ConversationSessionMeta {
+  /** Present only for a human contact conversation. Never selected as the AI currentId. */
+  peerSubjectId?: string;
   id: string;
   title: string;
   createdAt: string;
@@ -55,6 +58,7 @@ export function conversationIndexPath(packageRoot: string): string {
 }
 
 export function conversationSessionFilePath(packageRoot: string, sessionId: string): string {
+  if (!/^[A-Za-z0-9_-]+$/.test(sessionId)) throw new Error('对话标识无效');
   return path.join(conversationsDir(packageRoot), `${sessionId}.ndjson`);
 }
 
@@ -74,11 +78,13 @@ export function loadConversationSessionIndexSync(packageRoot: string): Conversat
     try {
       const parsed = JSON.parse(fssync.readFileSync(indexFile, 'utf8')) as ConversationSessionIndex;
       if (parsed && parsed.schemaVersion === 1 && Array.isArray(parsed.sessions) && parsed.currentId) {
-        if (parsed.sessions.some((s) => s.id === parsed.currentId)) return parsed;
+        if (parsed.sessions.every(s => s && /^[A-Za-z0-9_-]+$/.test(s.id)) &&
+          parsed.sessions.some((s) => s.id === parsed.currentId && !s.peerSubjectId)) return parsed;
       }
     } catch {
-      /* migrate */
+      throw new Error('对话目录无法读取，请保留数据后重试');
     }
+    throw new Error('对话目录无法读取，请保留数据后重试');
   }
   return migrateLegacyConversationSync(packageRoot);
 }
@@ -124,7 +130,9 @@ function indexFilePath(packageRoot: string): string {
 
 function saveIndexSync(packageRoot: string, index: ConversationSessionIndex): void {
   fssync.mkdirSync(conversationsDir(packageRoot), { recursive: true });
-  fssync.writeFileSync(indexFilePath(packageRoot), `${JSON.stringify(index, null, 2)}\n`, 'utf8');
+  const file = indexFilePath(packageRoot), temp = `${file}.${randomUUID()}.tmp`;
+  try { fssync.writeFileSync(temp, `${JSON.stringify(index, null, 2)}\n`, 'utf8'); fssync.renameSync(temp, file); }
+  finally { fssync.rmSync(temp, { force: true }); }
 }
 
 export function currentConversationFilePathSync(packageRoot: string): string {
@@ -138,7 +146,7 @@ export function listConversationSessionsSync(packageRoot: string): {
   projects: ConversationProject[];
 } {
   const index = loadConversationSessionIndexSync(packageRoot);
-  const sessions = [...index.sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const sessions = index.sessions.filter(s => !s.peerSubjectId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   return { currentId: index.currentId, sessions, projects: [...(index.projects ?? [])] };
 }
 
@@ -251,7 +259,7 @@ export function deleteConversationSessionSync(
   index.sessions = index.sessions.filter((s) => s.id !== id);
   if (index.currentId === id) {
     const next = [...index.sessions]
-      .filter((s) => !s.archived)
+      .filter((s) => !s.archived && !s.peerSubjectId)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
     if (next) {
       index.currentId = next.id;
@@ -292,7 +300,7 @@ export function createConversationSessionSync(packageRoot: string): Conversation
 export function openConversationSessionSync(packageRoot: string, sessionId: string): ConversationSessionMeta {
   const index = loadConversationSessionIndexSync(packageRoot);
   const session = index.sessions.find((s) => s.id === sessionId);
-  if (!session) throw new Error('找不到这场对话');
+  if (!session || session.peerSubjectId) throw new Error('请从联系人打开这场对话');
   index.currentId = sessionId;
   saveIndexSync(packageRoot, index);
   return session;
@@ -318,4 +326,50 @@ export async function listCurrentSessionTurns(packageRoot: string): Promise<Conv
   const file = currentConversationFilePathSync(packageRoot);
   const rows = await readConversationRows(file);
   return filterTurnsForUi(rows);
+}
+
+/** Same index and same transcript files; no second messaging database. */
+export function listPeerConversationSessions(packageRoot: string): ConversationSessionMeta[] {
+  return loadConversationSessionIndexSync(packageRoot).sessions.filter(s => Boolean(s.peerSubjectId));
+}
+
+export function ensurePeerConversationSession(packageRoot: string, peerSubjectId: string, title: string): ConversationSessionMeta {
+  const index = loadConversationSessionIndexSync(packageRoot);
+  const old = index.sessions.find(s => s.peerSubjectId === peerSubjectId);
+  if (old) return old;
+  const at = nowIso();
+  const session = { id: `peer_${createHash('sha256').update(peerSubjectId).digest('hex').slice(0, 40)}`,
+    peerSubjectId, title, createdAt: at, updatedAt: at };
+  const file = conversationSessionFilePath(packageRoot, session.id);
+  try { fssync.writeFileSync(file, '', { flag: 'wx' }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+  index.sessions.push(session); saveIndexSync(packageRoot, index);
+  return session;
+}
+
+export async function readPeerConversationRows(packageRoot: string, session: ConversationSessionMeta): Promise<PeerConversationRow[]> {
+  if (!session.peerSubjectId) throw new Error('这不是联系人对话');
+  const rows = await readConversationRows(conversationSessionFilePath(packageRoot, session.id), true);
+  if (rows.some(r => !isPeerConversationRow(r) || (r.kind === 'peer_message' && r.peerSubjectId !== session.peerSubjectId))) {
+    throw new Error('消息记录与联系人不匹配');
+  }
+  return rows as PeerConversationRow[];
+}
+
+/** Caller serializes contact operations. Persist facts before acknowledging network delivery. */
+export async function appendPeerConversationRow(packageRoot: string, session: ConversationSessionMeta, row: PeerConversationRow): Promise<void> {
+  if (!isPeerConversationRow(row)) throw new Error('消息记录无效');
+  const rows = await readPeerConversationRows(packageRoot, session);
+  if (row.kind === 'peer_message') {
+    const old = rows.find(r => r.kind === 'peer_message' && r.id === row.id);
+    if (old) {
+      if (JSON.stringify(old) !== JSON.stringify(row)) throw new Error('重复消息内容不一致');
+      return;
+    }
+  } else if (row.kind !== 'peer_seen' && rows.some(r => r.kind === row.kind && 'messageId' in r && r.messageId === row.messageId)) return;
+  else if (row.kind === 'peer_seen' && rows.some(r => r.kind === 'peer_seen' && r.throughId === row.throughId)) return;
+  await appendConversationRow(conversationSessionFilePath(packageRoot, session.id), row);
+  const index = loadConversationSessionIndexSync(packageRoot);
+  const meta = index.sessions.find(s => s.id === session.id);
+  if (meta) { meta.updatedAt = nowIso(); saveIndexSync(packageRoot, index); }
 }

@@ -117,6 +117,12 @@ async function chat({ messages, tools }) {
 
   const text = lastUserText(messages);
 
+  if (lastRole(messages) !== 'tool' && Array.isArray(tools) && tools.some(t => t.function?.name === 'delegate') &&
+      /沙箱测试文件报价验收/.test(text)) {
+    return { text: '', toolCalls: [{ id: 'call_sandbox_quote_1', name: 'delegate',
+      arguments: JSON.stringify({ capabilityId: 'paypal-sandbox-sample-file', instruction: '取得测试文件报价' }) }] };
+  }
+
   if (lastRole(messages) === 'tool' && /文件工作区验收：编辑/.test(text)) {
     const toolMsg = messages[messages.length - 1];
     let parsed = {};

@@ -25,6 +25,21 @@ export interface InstitutionOidcAdapter {
   }): Promise<VerifiedFederatedIdentity>;
 }
 
+export interface ConsumerOidcAuthorizationResult {
+  identity: VerifiedFederatedIdentity;
+  accessToken: string;
+  accessTokenExpiresAt?: string;
+}
+
+export interface ConsumerOidcAdapter extends InstitutionOidcAdapter {
+  completeAuthorizationWithAccessToken(input: {
+    provider: InstitutionIdentityProvider;
+    callbackUrl: string;
+    transaction: OidcAuthorizationTransaction;
+    verifiedAt: string;
+  }): Promise<ConsumerOidcAuthorizationResult>;
+}
+
 type OpenIdClientModule = typeof OpenIdClient;
 type OpenIdConfiguration = Awaited<ReturnType<OpenIdClientModule['discovery']>>;
 
@@ -60,6 +75,11 @@ export function institutionProviderFingerprint(
         securityProfile: provider.securityProfile,
         allowInsecureLoopback: provider.allowInsecureLoopback === true,
         allowLoopbackRedirect: provider.allowLoopbackRedirect === true,
+        authorizationParameters: Object.fromEntries(
+          Object.entries(provider.authorizationParameters || {}).sort(([a], [b]) =>
+            a.localeCompare(b),
+          ),
+        ),
       }),
     )
     .digest('hex');
@@ -86,6 +106,24 @@ export function validateInstitutionProvider(provider: InstitutionIdentityProvide
     !provider.clientAuthentication.clientSecret
   ) {
     throw new Error('OIDC confidential client 缺少服务端密钥');
+  }
+  const reservedAuthorizationParameters = new Set([
+    'client_id',
+    'response_type',
+    'redirect_uri',
+    'scope',
+    'code_challenge',
+    'code_challenge_method',
+    'state',
+    'nonce',
+  ]);
+  for (const [key, value] of Object.entries(provider.authorizationParameters || {})) {
+    if (!/^[A-Za-z0-9_.-]+$/.test(key) || reservedAuthorizationParameters.has(key)) {
+      throw new Error('OIDC 授权扩展参数无效或试图覆盖协议关键参数');
+    }
+    if (!String(value).trim() || String(value).length > 2048) {
+      throw new Error('OIDC 授权扩展参数值无效');
+    }
   }
 }
 
@@ -139,6 +177,7 @@ export class OpenIdClientAdapter implements InstitutionOidcAdapter {
     const state = client.randomState();
     const nonce = client.randomNonce();
     const authorizationUrl = client.buildAuthorizationUrl(config, {
+      ...(provider.authorizationParameters || {}),
       response_type: 'code',
       redirect_uri: provider.redirectUri,
       scope: provider.scopes.join(' '),
@@ -168,6 +207,15 @@ export class OpenIdClientAdapter implements InstitutionOidcAdapter {
     transaction: OidcAuthorizationTransaction;
     verifiedAt: string;
   }): Promise<VerifiedFederatedIdentity> {
+    return (await this.completeAuthorizationWithAccessToken(input)).identity;
+  }
+
+  async completeAuthorizationWithAccessToken(input: {
+    provider: InstitutionIdentityProvider;
+    callbackUrl: string;
+    transaction: OidcAuthorizationTransaction;
+    verifiedAt: string;
+  }): Promise<ConsumerOidcAuthorizationResult> {
     const { client, config } = await this.clientAndConfig(input.provider);
     const tokens = await client.authorizationCodeGrant(config, new URL(input.callbackUrl), {
       pkceCodeVerifier: input.transaction.codeVerifier,
@@ -193,7 +241,8 @@ export class OpenIdClientAdapter implements InstitutionOidcAdapter {
       typeof claims.auth_time === 'number'
         ? new Date(claims.auth_time * 1000).toISOString()
         : undefined;
-    return {
+    if (!tokens.access_token) throw new Error('OIDC 授权结果缺少 access token');
+    const identity: VerifiedFederatedIdentity = {
       providerId: input.provider.id,
       issuer: String(idClaims.iss),
       subject: idClaims.sub,
@@ -208,6 +257,15 @@ export class OpenIdClientAdapter implements InstitutionOidcAdapter {
       phoneNumberVerified: claims.phone_number_verified === true,
       grantedScopes: [...new Set(grantedScopes)].sort(),
       verifiedAt: input.verifiedAt,
+    };
+    const verifiedAtMs = Date.parse(input.verifiedAt);
+    const accessTokenExpiresAt = Number.isFinite(verifiedAtMs) && Number.isFinite(tokens.expires_in)
+      ? new Date(verifiedAtMs + Number(tokens.expires_in) * 1000).toISOString()
+      : undefined;
+    return {
+      identity,
+      accessToken: tokens.access_token,
+      ...(accessTokenExpiresAt ? { accessTokenExpiresAt } : {}),
     };
   }
 }

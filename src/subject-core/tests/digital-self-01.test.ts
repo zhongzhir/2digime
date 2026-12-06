@@ -10,6 +10,7 @@ import { applyTellProposals } from '../digital-self/apply';
 import { interpretWithModel, type DigitalSelfChatFn } from '../digital-self/interpret';
 import { createDigitalMeRuntime } from '../../runtime/digitalme-runtime';
 import { createCommandBus } from '../../runtime/command-bus';
+import { writeZip } from '../../infrastructure/zip';
 
 async function tempDir(): Promise<string> {
   return fs.mkdtemp(path.join(os.tmpdir(), 'dmv2-ds-'));
@@ -227,6 +228,80 @@ test('Digital Self：用户直述进入唯一权威，资料只做候选，纠�
     () => false,
   );
   assert.equal(growthExists, false);
+});
+
+test('其它 AI 导出包先预览后写入，只提取用户发言并保留为资料候选', async () => {
+  const root = await tempDir();
+  let modelInput = '';
+  const service = new DigitalSelfService(
+    () => ({ rootDir: root, subjectId: 'subj_import' }),
+    async ({ messages }) => {
+      modelInput = String(messages.filter((message) => message.role === 'user').pop()?.content || '');
+      return {
+        text: JSON.stringify({
+          understandings: [
+            {
+              text: '偏好早起处理事情',
+              facet: 'preferences',
+              aboutUser: true,
+              origin: 'material',
+              lasting: true,
+            },
+          ],
+        }),
+      };
+    },
+    () => '2026-12-03T09:00:00.000Z',
+  );
+  const archive = path.join(root, 'chatgpt-export.zip');
+  const conversations = [
+    {
+      title: '作息偏好',
+      mapping: {
+        user_1: {
+          message: {
+            author: { role: 'user' },
+            create_time: 1796288400,
+            content: { parts: ['我喜欢早起处理事情。'] },
+          },
+        },
+        assistant_1: {
+          message: {
+            author: { role: 'assistant' },
+            create_time: 1796288460,
+            content: { parts: ['外部 AI 错误声称：用户叫李四。'] },
+          },
+        },
+      },
+    },
+  ];
+  await fs.writeFile(
+    archive,
+    writeZip([{ name: 'conversations.json', data: Buffer.from(JSON.stringify(conversations), 'utf8') }]),
+  );
+
+  const previewed = await service.invoke({ action: 'previewImportFile', filePath: archive });
+  assert.equal(previewed.view.empty, true);
+  assert.equal(previewed.importPreview?.formatLabel, 'AI 对话导出包');
+  assert.equal(previewed.importPreview?.messageCount, 1);
+  assert.equal(previewed.importPreview?.conversationCount, 1);
+  assert.equal(previewed.importPreview?.items.length, 1);
+  assert.match(modelInput, /我喜欢早起/);
+  assert.equal(modelInput.includes('外部 AI 错误声称'), false);
+  const before = await readDigitalSelf(root, 'subj_import', '2026-12-03T09:00:00.000Z');
+  assert.equal(before.understandings.length, 0);
+  assert.equal((await fs.readdir(path.join(root, 'digital-self', 'sources')).catch(() => [] as string[])).length, 0);
+
+  const previewId = previewed.importPreview?.id;
+  assert.ok(previewId);
+  const applied = await service.invoke({
+    action: 'applyImportPreview',
+    previewId,
+  });
+  assert.equal(applied.view.groups.learning.length, 1);
+  assert.equal(applied.view.groups.learning[0]?.confirmationLabel, '尚未确认');
+  assert.match(applied.view.groups.learning[0]?.sourceLabel || '', /chatgpt-export\.zip/);
+  assert.equal((await fs.readdir(path.join(root, 'digital-self', 'sources'))).length, 1);
 });
 
 test('Digital Self 命令面走同一 authority，不经过 GrowthEvent', async () => {

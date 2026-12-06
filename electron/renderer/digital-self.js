@@ -5,6 +5,9 @@
  * 不展示 Event / Store / Candidate ID / confidence / provenance 结构。
  */
 (function () {
+  const rendererScriptUrl = document.currentScript && document.currentScript.src;
+  const defaultAvatar = document.querySelector('#ds-identity-avatar-fallback img');
+  if (defaultAvatar) defaultAvatar.src = new URL('assets/brand-mark.svg', rendererScriptUrl || document.baseURI).href;
   const CURRENT_ORDER = ['about_me', 'goals', 'preferences', 'boundaries'];
   const GROUP_TITLE = {
     learning: '最近新增',
@@ -13,11 +16,14 @@
     preferences: '偏好与判断',
     boundaries: '边界',
   };
-  const OVERVIEW_CURRENT_LIMIT = 3;
   let ledgerOpen = false;
   let lastGroups = null;
   let lastIdentity = null;
   let identityAvatarFilePath = '';
+  let activeImportPreviewId = '';
+  let activeImportPreviewItemCount = 0;
+  let identityLoginEpoch = 0;
+  let identityLoginFlowId = '';
 
   function api() {
     return window.digitalMe;
@@ -31,9 +37,23 @@
     const tell = $('btn-ds-tell');
     const submit = $('btn-ds-tell-submit');
     const imp = $('btn-ds-import');
+    const exportBtn = $('btn-ds-export');
+    const restoreBtn = $('btn-ds-restore');
+    const importControls = [
+      $('btn-ds-preview-import-text'),
+      $('btn-ds-pick-import-file'),
+      $('btn-ds-apply-import'),
+      $('btn-ds-cancel-import'),
+    ];
     if (tell) tell.disabled = busy;
     if (submit) submit.disabled = busy;
     if (imp) imp.disabled = busy;
+    if (exportBtn) exportBtn.disabled = busy;
+    if (restoreBtn) restoreBtn.disabled = busy;
+    for (const control of importControls) {
+      if (!control) continue;
+      control.disabled = busy || (control.id === 'btn-ds-apply-import' && activeImportPreviewItemCount === 0);
+    }
   }
 
   function setNotice(text) {
@@ -47,6 +67,89 @@
     if (el) el.textContent = text || '';
   }
 
+  function setPortabilityNotice(text) {
+    const el = $('ds-portability-note');
+    if (el) el.textContent = text || '';
+  }
+
+  function setImportStatus(text) {
+    const el = $('ds-import-status');
+    if (el) el.textContent = text || '';
+  }
+
+  function showImportPanel(show) {
+    const panel = $('ds-import-panel');
+    if (!panel) return;
+    panel.hidden = !show;
+    if (show) {
+      panel.removeAttribute('hidden');
+      panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }
+
+  function clearImportPreview() {
+    activeImportPreviewId = '';
+    activeImportPreviewItemCount = 0;
+    const preview = $('ds-import-preview');
+    const list = $('ds-import-preview-list');
+    if (preview) preview.hidden = true;
+    if (list) list.textContent = '';
+    setText('ds-import-preview-meta', '');
+    setText('ds-import-preview-count', '0');
+    const warning = $('ds-import-preview-warning');
+    if (warning) {
+      warning.textContent = '';
+      warning.hidden = true;
+    }
+  }
+
+  function importFacetLabel(facet) {
+    if (facet === 'goals' || facet === 'context') return '关心与目标';
+    if (facet === 'preferences') return '偏好与判断';
+    if (facet === 'boundaries') return '边界';
+    return '关于我';
+  }
+
+  function renderImportPreview(data) {
+    const preview = $('ds-import-preview');
+    const list = $('ds-import-preview-list');
+    const empty = $('ds-import-preview-empty');
+    const apply = $('btn-ds-apply-import');
+    if (!preview || !list) return;
+    const items = data && Array.isArray(data.items) ? data.items : [];
+    activeImportPreviewId = data && data.id ? String(data.id) : '';
+    activeImportPreviewItemCount = items.length;
+    preview.hidden = false;
+    preview.removeAttribute('hidden');
+    list.textContent = '';
+    for (const item of items) {
+      const li = document.createElement('li');
+      const text = document.createElement('p');
+      text.textContent = item.text || '';
+      const meta = document.createElement('span');
+      meta.textContent = `${importFacetLabel(item.facet)} · ${item.confirmationLabel || '将作为候选'}`;
+      if (item.confirmationLabel === '需要你重点确认') meta.className = 'needs-attention';
+      li.appendChild(text);
+      li.appendChild(meta);
+      list.appendChild(li);
+    }
+    const parts = [data && data.formatLabel, data && data.materialName].filter(Boolean);
+    if (data && Number.isFinite(data.conversationCount) && data.conversationCount > 0) {
+      parts.push(`${data.conversationCount} 个对话`);
+    }
+    if (data && Number.isFinite(data.messageCount)) parts.push(`${data.messageCount} 条用户发言`);
+    setText('ds-import-preview-meta', parts.join(' · '));
+    setText('ds-import-preview-count', String(items.length));
+    if (empty) empty.hidden = items.length > 0;
+    if (apply) apply.disabled = items.length === 0;
+    const warning = $('ds-import-preview-warning');
+    if (warning) {
+      warning.textContent = (data && data.warning) || '';
+      warning.hidden = !warning.textContent;
+    }
+    preview.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
   function setText(id, text) {
     const el = $(id);
     if (el) el.textContent = text || '';
@@ -55,9 +158,66 @@
   function renderIdentity(info) {
     if (!info) return;
     lastIdentity = info;
-    setText('ds-identity-name', info.displayName || '我的数字之我');
-    setText('ds-identity-username', '兔机米号：尚未开通');
-    setText('ds-identity-bio', info.bio || '尚未设置个人简介。');
+    const layers = info.identityLayers || {};
+    const contacts = layers.contacts || {};
+    const email = contacts.email || {};
+    const phone = contacts.phone || {};
+    const tujimiId = layers.tujimiId || {};
+    const tujimiService = info.tujimiIdentity || {};
+    const displayName = info.displayName && info.displayName !== '我的数字之我' ? info.displayName : '';
+    setText('ds-identity-name', displayName || '尚未设置昵称');
+    let tujimiIdText = '状态未知';
+    if (tujimiService.readFailed) {
+      tujimiIdText = '暂时无法更新';
+    } else if (tujimiId.status === 'not_opened') {
+      tujimiIdText = tujimiService.available
+        ? '尚未开通'
+        : '暂未开放';
+    } else if (tujimiId.status === 'active') {
+      tujimiIdText = tujimiId.value;
+    } else if (tujimiId.status === 'frozen') {
+      tujimiIdText = `${tujimiId.value} · 已冻结`;
+    } else if (tujimiId.status === 'last_verified') {
+      tujimiIdText = `${tujimiId.value} · 待更新`;
+    }
+    if (tujimiService.environment === 'development_sandbox') tujimiIdText += ' · 测试';
+    setText('ds-identity-username', tujimiIdText);
+    const handleLabel = $('ds-identity-username');
+    if (handleLabel) {
+      handleLabel.dataset.state = tujimiId.status || 'unknown';
+      handleLabel.dataset.environment = tujimiService.environment || '';
+    }
+    document.dispatchEvent(new CustomEvent('tujimi-identity-updated'));
+    const openTujimiId = $('btn-ds-open-tujimi-id');
+    if (openTujimiId) {
+      openTujimiId.hidden = !(
+        tujimiService.available &&
+        !tujimiService.readFailed &&
+        tujimiId.status === 'not_opened'
+      );
+    }
+    const refreshTujimiId = $('btn-ds-refresh-tujimi-id');
+    if (refreshTujimiId) refreshTujimiId.hidden = !tujimiService.available || tujimiId.status === 'not_opened';
+    const detail = tujimiService.readFailed ? '请稍后重试。'
+      : tujimiId.status === 'frozen' ? '号码已停用。'
+      : tujimiId.status === 'last_verified' ? '当前为上次保存的状态，请联网更新。'
+      : '';
+    setText('ds-identity-detail', detail);
+    if ($('ds-identity-detail')) $('ds-identity-detail').hidden = !detail;
+    setText('ds-identity-email', email.state === 'provided_unverified'
+      ? `${email.hint || '已填写'} · 未验证`
+      : '未填写');
+    setText('ds-identity-phone', phone.state === 'provided_unverified'
+      ? `${phone.hint || '已填写'} · 未验证`
+      : '未填写');
+    setText('ds-identity-subject-id', layers.subjectId && layers.subjectId.value
+      ? layers.subjectId.value
+      : info.subjectId || '暂时无法读取');
+    setText('ds-institution-state', layers.realName && layers.realName.status === 'not_verified'
+      ? '未认证'
+      : '状态未知');
+    setText('ds-identity-bio', info.bio || '');
+    if ($('ds-identity-bio')) $('ds-identity-bio').hidden = !info.bio;
     const avatar = $('ds-identity-avatar');
     const fallback = $('ds-identity-avatar-fallback');
     if (avatar && info.avatarDataUrl) {
@@ -70,7 +230,6 @@
         avatar.hidden = true;
       }
       if (fallback) {
-        fallback.textContent = String(info.displayName || '我').trim().slice(0, 1) || '我';
         fallback.hidden = false;
       }
     }
@@ -87,8 +246,10 @@
     }
     const info = lastIdentity || {};
     const values = {
-      'ds-identity-display-input': info.displayName || '',
+      'ds-identity-display-input': info.displayName === '我的数字之我' ? '' : info.displayName || '',
       'ds-identity-bio-input': info.bio || '',
+      'ds-identity-email-input': info.email || '',
+      'ds-identity-phone-input': info.phone || '',
     };
     for (const [id, value] of Object.entries(values)) {
       const input = $(id);
@@ -199,6 +360,26 @@
     ].includes(item.status);
   }
 
+  function collaborationActionErrorMessage(err) {
+    const message = err && err.message ? String(err.message) : String(err || '');
+    if (/尚未配置远程端点|relay.*(?:missing|not configured)|中继.*(?:未配置|未连接)/i.test(message)) {
+      return '还没有设置中继连接，暂时不能把这次操作发送给对方。本次结果尚未确认，请连接后刷新查看。';
+    }
+    if (/尚未与对方建立连接|peer.*(?:missing|not connected)/i.test(message)) {
+      return '尚未与对方建立连接，暂时不能完成这次操作。本次结果尚未确认，请连接后刷新查看。';
+    }
+    if (/对方当前不可达|unreachable|ECONNREFUSED|fetch failed|network/i.test(message)) {
+      return '已经有协作记录，但当前无法连接对方。本次结果尚未确认，请检查中继服务和网络后刷新查看。';
+    }
+    if (/协作对象暂不可达|对方主体包不可访问/i.test(message)) {
+      return '无法连接协作对象。本次结果尚未确认，请重新连接对方后刷新查看。';
+    }
+    if (/ENOENT|not found|无法读取|openPackage|manifest/i.test(message)) {
+      return '无法读取协作对象。本次结果尚未确认，请重新连接对方后刷新查看。';
+    }
+    return '这次协作操作的结果尚未确认，请刷新后再试。';
+  }
+
   async function runCollaborationAction(item, action, row) {
     const peer = item.peerDisplayName || item.granteeDisplayName || '协作对象';
     let prompt = '';
@@ -233,8 +414,8 @@
       await api().invoke('collab.interact', input);
       await refreshCapabilityProjection();
       setProjectionNotice(success);
-    } catch (_err) {
-      setProjectionNotice('这次协作操作没有完成，原状态保持不变。');
+    } catch (err) {
+      setProjectionNotice(collaborationActionErrorMessage(err));
     } finally {
       for (const button of buttons) button.disabled = false;
     }
@@ -254,6 +435,7 @@
     const list = $('ds-collaboration-list');
     const empty = $('ds-collaboration-empty');
     const rows = Array.isArray(items) ? items : [];
+    renderRelationshipOverview(rows);
     if (card) card.hidden = rows.length === 0;
     const attention = rows.filter(collaborationNeedsAttention).length;
     setText(
@@ -311,6 +493,35 @@
         }
         li.appendChild(actions);
       }
+      list.appendChild(li);
+    }
+  }
+
+  function renderRelationshipOverview(rows) {
+    const card = $('ds-relation-overview-card');
+    const list = $('ds-relation-overview-list');
+    const items = Array.isArray(rows) ? rows : [];
+    if (card) card.hidden = items.length === 0;
+    if (!items.length) {
+      if (list) list.textContent = '';
+      setText('ds-relation-overview-summary', '');
+      return;
+    }
+    const attention = items.filter(collaborationNeedsAttention).length;
+    setText(
+      'ds-relation-overview-summary',
+      `${items.length} 项真实协作${attention ? ` · ${attention} 项需要处理` : ''}`,
+    );
+    if (!list) return;
+    list.textContent = '';
+    for (const item of items.slice(0, 3)) {
+      const li = document.createElement('li');
+      const peer = document.createElement('strong');
+      peer.textContent = item.peerDisplayName || item.granteeDisplayName || '协作对象';
+      const state = document.createElement('span');
+      state.textContent = collaborationLabel(item);
+      li.appendChild(peer);
+      li.appendChild(state);
       list.appendChild(li);
     }
   }
@@ -471,6 +682,7 @@
       setText('ds-identity-state', '本机主体已建立');
     } else {
       setText('ds-identity-name', '暂时无法读取');
+      setText('ds-institution-state', '状态未知');
       setText('ds-identity-state', '本次未能确认本机主体状态');
       setProjectionNotice('部分身份信息暂时无法读取，请稍后重试。');
     }
@@ -478,7 +690,6 @@
     if (institution.status === 'fulfilled' && institution.value) {
       const info = institution.value;
       renderInstitution(info);
-      setText('ds-institution-state', '尚未认证');
     } else {
       const card = $('ds-institution-card');
       if (card && !card.hidden) {
@@ -487,7 +698,6 @@
         setText('ds-institution-privacy', '机构不能读取你的 Digital Self、私人对话、本地文件或长期记忆。');
         setProjectionNotice('机构连接状态暂时无法读取，请稍后重试。');
       }
-      setText('ds-institution-state', '尚未认证');
     }
 
     if (collaboration.status === 'fulfilled' && collaboration.value) {
@@ -502,6 +712,10 @@
       const card = $('ds-collaboration-card');
       if (card && !card.hidden) {
         setProjectionNotice('协作信息暂时无法读取，请稍后重试。');
+      }
+      const overviewCard = $('ds-relation-overview-card');
+      if (overviewCard && !overviewCard.hidden) {
+        setText('ds-relation-overview-summary', '暂时无法读取；这不表示没有协作。');
       }
     }
 
@@ -605,6 +819,60 @@
     parent.appendChild(section);
   }
 
+  function appendRecognitionGrid(parent, groups) {
+    const section = document.createElement('section');
+    section.className = 'ds-recognition';
+    const heading = document.createElement('div');
+    heading.className = 'ds-recognition-heading';
+    const h2 = document.createElement('h2');
+    h2.textContent = '整体认知';
+    const hint = document.createElement('p');
+    hint.className = 'muted tiny';
+    hint.textContent = '按你当前的事实归纳，不生成另一份档案。';
+    heading.appendChild(h2);
+    heading.appendChild(hint);
+    section.appendChild(heading);
+    const grid = document.createElement('div');
+    grid.className = 'ds-recognition-grid';
+    for (const key of CURRENT_ORDER) {
+      const items = groups[key] || [];
+      const card = document.createElement('article');
+      card.className = 'ds-recognition-card';
+      card.dataset.group = key;
+      const title = document.createElement('h3');
+      title.textContent = GROUP_TITLE[key] || key;
+      const count = document.createElement('span');
+      count.className = 'ds-recognition-count';
+      count.textContent = String(items.length);
+      title.appendChild(count);
+      card.appendChild(title);
+      if (!items.length) {
+        const empty = document.createElement('p');
+        empty.className = 'muted tiny ds-recognition-empty';
+        empty.textContent = '还没有形成这方面的认知。';
+        card.appendChild(empty);
+      } else {
+        const list = document.createElement('ul');
+        list.className = 'ds-recognition-list';
+        for (const item of items.slice(0, 2)) {
+          const row = document.createElement('li');
+          const text = document.createElement('p');
+          text.className = 'ds-text ds-recognition-text';
+          text.textContent = item.text;
+          const source = document.createElement('span');
+          source.textContent = [item.sourceLabel, item.confirmationLabel].filter(Boolean).join(' · ');
+          row.appendChild(text);
+          row.appendChild(source);
+          list.appendChild(row);
+        }
+        card.appendChild(list);
+      }
+      grid.appendChild(card);
+    }
+    section.appendChild(grid);
+    parent.appendChild(section);
+  }
+
   function appendCollapsedGroup(parent, key, items, query) {
     if (!items.length) return;
     const details = document.createElement('details');
@@ -675,12 +943,14 @@
       sources.push(label);
     }
     if (summary) {
-      const parts = [`当前 ${current.length} 条`, `最近新增 ${recent.length} 条`];
-      if (sources.length) parts.push(`来源：${sources.slice(0, 4).join('、')}`);
+      const pending = recent.filter((item) => item.canConfirm).length + current.filter((item) => item.canConfirm).length;
+      const parts = [`已形成 ${current.length} 条当前认知`, `最近新增 ${recent.length} 条`];
+      if (pending) parts.push(`${pending} 条待你确认`);
+      if (sources.length) parts.push(`${sources.length} 个来源`);
       summary.textContent = parts.join(' · ');
     }
     appendSection(body, '最近它又了解了你这些', recent, 'ds-group-recent');
-    appendSection(body, '当前理解', current.slice(0, OVERVIEW_CURRENT_LIMIT), 'ds-group-current');
+    appendRecognitionGrid(body, groups);
     const openBtn = $('btn-ds-open-ledger');
     if (openBtn) openBtn.hidden = recent.length + current.length === 0;
   }
@@ -748,6 +1018,12 @@
     const form = $('ds-tell-form');
     const importBtn = $('btn-ds-import');
     const fileInput = $('ds-import-file');
+    const importClose = $('btn-ds-import-close');
+    const copyImportPrompt = $('btn-ds-copy-import-prompt');
+    const previewImportText = $('btn-ds-preview-import-text');
+    const pickImportFile = $('btn-ds-pick-import-file');
+    const applyImport = $('btn-ds-apply-import');
+    const cancelImport = $('btn-ds-cancel-import');
     const page = $('digital-self-page');
     const openLedger = $('btn-ds-open-ledger');
     const closeLedger = $('btn-ds-close-ledger');
@@ -757,20 +1033,200 @@
     const identityForm = $('ds-identity-form');
     const cancelIdentity = $('btn-ds-cancel-identity');
     const pickAvatar = $('btn-ds-pick-avatar');
-    const startVerification = $('btn-ds-start-verification');
+    const copySubjectId = $('btn-ds-copy-subject-id');
+    const openTujimiId = $('btn-ds-open-tujimi-id');
+    const refreshTujimiId = $('btn-ds-refresh-tujimi-id');
+    const tujimiIdForm = $('ds-tujimi-id-form');
+    const cancelTujimiId = $('btn-ds-cancel-tujimi-id');
+    const exportBtn = $('btn-ds-export');
+    const restoreBtn = $('btn-ds-restore');
+    const restoreFile = $('ds-restore-file');
     if (tellBtn) {
       tellBtn.addEventListener('click', () => showTellForm(true));
     }
     if (editIdentity) editIdentity.addEventListener('click', () => showIdentityForm(true));
+    if (openTujimiId && tujimiIdForm) {
+      openTujimiId.addEventListener('click', () => {
+        tujimiIdForm.hidden = false;
+        const input = $('ds-tujimi-id-input');
+        if (input) input.focus();
+      });
+    }
+    if (cancelTujimiId && tujimiIdForm) {
+      cancelTujimiId.addEventListener('click', async () => {
+        const flowId = identityLoginFlowId;
+        if (flowId) {
+          cancelTujimiId.disabled = true;
+          try {
+            await invoke('tujimiIdCancelLogin', { tujimiIdFlowId: flowId });
+          } catch (err) {
+            setText('ds-tujimi-id-notice', '当前核验已结束，请查看号码状态。');
+          } finally {
+            cancelTujimiId.disabled = false;
+          }
+        }
+        identityLoginEpoch += 1;
+        identityLoginFlowId = '';
+        tujimiIdForm.hidden = true;
+        const claim = $('btn-ds-claim-tujimi-id');
+        if (claim) { claim.disabled = false; claim.hidden = false; }
+        const input = $('ds-tujimi-id-input');
+        if (input) {
+          input.disabled = false;
+          const field = input.closest('.field');
+          if (field) field.hidden = false;
+        }
+        if (openTujimiId) openTujimiId.disabled = false;
+        if (refreshTujimiId) refreshTujimiId.disabled = false;
+        setText('ds-tujimi-id-notice', flowId ? '已取消本次等待；再次登录可核验号码状态。' : '');
+      });
+    }
     if (cancelIdentity) cancelIdentity.addEventListener('click', () => showIdentityForm(false));
-    if (startVerification) {
-      startVerification.addEventListener('click', () => {
-        const note = $('ds-verification-note');
-        if (!note) return;
-        const show = note.hidden;
-        note.hidden = !show;
-        startVerification.setAttribute('aria-expanded', show ? 'true' : 'false');
-        startVerification.textContent = show ? '收起说明' : '开始认证';
+    if (copySubjectId) {
+      copySubjectId.addEventListener('click', async () => {
+        const subjectId = String(($('ds-identity-subject-id') && $('ds-identity-subject-id').textContent) || '').trim();
+        if (!subjectId || subjectId === '暂时无法读取' || subjectId === '正在读取…') return;
+        try {
+          await navigator.clipboard.writeText(subjectId);
+          setProjectionNotice('已复制本机主体编号。');
+        } catch {
+          setProjectionNotice('无法自动复制，请展开后手动复制本机主体编号。');
+        }
+      });
+    }
+    if (tujimiIdForm) {
+      const runIdentityLogin = async (handle) => {
+        const epoch = ++identityLoginEpoch;
+        const input = $('ds-tujimi-id-input');
+        const claim = $('btn-ds-claim-tujimi-id');
+        const field = input && input.closest('.field');
+        const refreshing = handle === undefined;
+        tujimiIdForm.hidden = false;
+        if (field) field.hidden = refreshing;
+        if (input) input.disabled = true;
+        if (claim) claim.hidden = refreshing;
+        if (claim) claim.disabled = true;
+        if (openTujimiId) openTujimiId.disabled = true;
+        if (refreshTujimiId) refreshTujimiId.disabled = true;
+        if (cancelTujimiId) cancelTujimiId.disabled = true;
+        setText('ds-tujimi-id-notice', '正在准备安全登录…');
+        try {
+          const started = await invoke('tujimiIdStartLogin', refreshing ? {} : { tujimiIdHandle: handle });
+          const flow = started && started.tujimiIdClaim;
+          if (!flow || !flow.authorizationUrl || !flow.flowId) {
+            throw new Error('没有取得安全登录入口');
+          }
+          identityLoginFlowId = flow.flowId;
+          if (cancelTujimiId) cancelTujimiId.disabled = false;
+          window.open(flow.authorizationUrl, '_blank', 'noopener,noreferrer');
+          setText('ds-tujimi-id-notice', '请在系统浏览器使用合成账号完成登录；兔机米不会读取或保存密码。');
+          const finished = await invoke('tujimiIdFinishLogin', { tujimiIdFlowId: flow.flowId });
+          if (epoch !== identityLoginEpoch) return;
+          renderIdentity(finished && finished.identity);
+          tujimiIdForm.hidden = true;
+          setText('ds-tujimi-id-notice', '已更新。');
+        } catch (err) {
+          if (epoch !== identityLoginEpoch) return;
+          const raw = err && err.message ? String(err.message) : '兔机米号没有开通成功。';
+          const friendly = raw.includes('IDENTITY_NOT_FOUND')
+            ? '当前登录账号尚未开通兔机米号，请选择开通。'
+            : raw.includes('SUBJECT_BINDING_MISMATCH')
+              ? '当前账号的号码已绑定另一份数字之我；需要完成身份恢复与安全重绑定，不能直接覆盖。'
+              : raw.includes('HANDLE_TAKEN')
+            ? '这个兔机米号已被使用，请换一个。'
+            : raw.includes('HANDLE_RESERVED')
+              ? '这个兔机米号属于保留名称，请换一个。'
+              : raw.includes('AUTHENTICATION_REQUIRED')
+                ? '登录状态无效，请重新开始。'
+                : raw.includes('CONTRACT_INVALID')
+                  ? '未能核验登记服务的回执，暂时无法确认开通结果。'
+                  : raw.includes('SERVICE_UNAVAILABLE')
+                    ? '暂时无法连接账号服务，请稍后再试。'
+                    : raw.replace(/^Error invoking remote method '[^']+':\s*(?:\w+Error:\s*)?/, '');
+          setText('ds-tujimi-id-notice', friendly);
+        } finally {
+          if (epoch === identityLoginEpoch) {
+            identityLoginFlowId = '';
+            if (claim) { claim.disabled = false; claim.hidden = false; }
+            if (field) field.hidden = false;
+            if (input) input.disabled = false;
+            if (openTujimiId) openTujimiId.disabled = false;
+            if (refreshTujimiId) refreshTujimiId.disabled = false;
+            if (cancelTujimiId) cancelTujimiId.disabled = false;
+          }
+        }
+      };
+      tujimiIdForm.addEventListener('submit', (evt) => {
+        evt.preventDefault();
+        const handle = String(($('ds-tujimi-id-input') || {}).value || '').trim().toLowerCase();
+        if (handle) void runIdentityLogin(handle);
+      });
+      if (refreshTujimiId) refreshTujimiId.addEventListener('click', () => { void runIdentityLogin(); });
+    }
+    if (exportBtn) {
+      exportBtn.addEventListener('click', async () => {
+        const client = api();
+        if (!client || !client.dialogs || typeof client.dialogs.pickSaveDirectory !== 'function') return;
+        const targetDir = await client.dialogs.pickSaveDirectory();
+        if (!targetDir) return;
+        setBusy(true);
+        setPortabilityNotice('正在整理并校验你的数字之我…');
+        try {
+          const result = await invoke('export', { targetDir: targetDir });
+          const name = String((result && result.exportPath) || '').split(/[\\/]/).pop() || '数字之我数据包';
+          const checksum = result && result.portability && result.portability.checksum
+            ? String(result.portability.checksum).slice(0, 12)
+            : '';
+          setPortabilityNotice(`已下载 ${name}${checksum ? ` · 校验值 ${checksum}…` : ''}`);
+        } catch (err) {
+          setPortabilityNotice(err && err.message ? String(err.message) : '数字之我没有下载成功。');
+        } finally {
+          setBusy(false);
+        }
+      });
+    }
+    if (restoreBtn && restoreFile) {
+      restoreBtn.addEventListener('click', () => restoreFile.click());
+      restoreFile.addEventListener('change', async () => {
+        const file = restoreFile.files && restoreFile.files[0];
+        restoreFile.value = '';
+        if (!file) return;
+        const client = api();
+        const filePath = (client.pathForFile && client.pathForFile(file)) || file.path || '';
+        if (!filePath) {
+          setPortabilityNotice('没能取得数据包的位置。');
+          return;
+        }
+        setBusy(true);
+        setPortabilityNotice('正在校验数据包，尚未写入任何内容…');
+        try {
+          const inspected = await invoke('inspectRestore', { filePath: filePath });
+          const preview = inspected && inspected.portability;
+          const summary = preview
+            ? `${preview.displayName} · ${preview.factCount} 条事实 · ${preview.evidenceCount} 份证据`
+            : '已通过校验';
+          const confirmed = window.confirm(`数据包已通过完整性校验：${summary}\n\n下一步会在你选择的位置新建另一套数字之我，不会覆盖当前内容。继续吗？`);
+          if (!confirmed) {
+            setPortabilityNotice('已完成预检，没有执行恢复。');
+            return;
+          }
+          if (!client.dialogs || typeof client.dialogs.pickSaveDirectory !== 'function') {
+            throw new Error('恢复目录选择器不可用。');
+          }
+          const targetDir = await client.dialogs.pickSaveDirectory();
+          if (!targetDir) {
+            setPortabilityNotice('已完成预检，没有执行恢复。');
+            return;
+          }
+          setPortabilityNotice('正在新建隔离的数字之我…');
+          const restored = await invoke('restore', { filePath: filePath, targetDir: targetDir });
+          const restoredName = String((restored && restored.restorePath) || '').split(/[\\/]/).pop() || '新目录';
+          setPortabilityNotice(`恢复完成：${restoredName}。当前数字之我没有被覆盖。`);
+        } catch (err) {
+          setPortabilityNotice(err && err.message ? String(err.message) : '数据包校验或恢复失败，未覆盖当前内容。');
+        } finally {
+          setBusy(false);
+        }
       });
     }
     if (pickAvatar) {
@@ -795,11 +1251,13 @@
           const result = await invoke('identityUpdate', {
             displayName: value('ds-identity-display-input'),
             bio: value('ds-identity-bio-input'),
+            email: value('ds-identity-email-input'),
+            phone: value('ds-identity-phone-input'),
             ...(identityAvatarFilePath ? { avatarFilePath: identityAvatarFilePath } : {}),
           });
           renderIdentity(result && result.identity);
           showIdentityForm(false);
-          setProjectionNotice('网络身份已保存。');
+          setProjectionNotice('个人资料已保存；联系方式仍是未验证状态。');
         } catch (err) {
           setProjectionNotice(err && err.message ? String(err.message) : '个人身份没有保存成功。');
         } finally {
@@ -833,30 +1291,114 @@
         }
       });
     }
-    if (importBtn && fileInput) {
-      importBtn.addEventListener('click', () => fileInput.click());
+    if (importBtn) importBtn.addEventListener('click', () => showImportPanel(true));
+    if (importClose) {
+      importClose.addEventListener('click', async () => {
+        if (activeImportPreviewId) {
+          await invoke('cancelImportPreview', { previewId: activeImportPreviewId }).catch(() => undefined);
+        }
+        clearImportPreview();
+        showImportPanel(false);
+      });
+    }
+    if (copyImportPrompt) {
+      copyImportPrompt.addEventListener('click', async () => {
+        const prompt = $('ds-import-prompt');
+        const value = prompt ? String(prompt.value || '') : '';
+        try {
+          await navigator.clipboard.writeText(value);
+          setImportStatus('提示词已复制，可以粘贴到原来的 AI。');
+        } catch {
+          if (prompt) {
+            prompt.focus();
+            prompt.select();
+          }
+          setImportStatus('已选中提示词，请按 Ctrl+C 复制。');
+        }
+      });
+    }
+    if (previewImportText) {
+      previewImportText.addEventListener('click', async () => {
+        const input = $('ds-import-summary-input');
+        const text = input ? String(input.value || '').trim() : '';
+        if (!text) {
+          setImportStatus('请先粘贴其它 AI 对你的总结。');
+          return;
+        }
+        setBusy(true);
+        setImportStatus('正在理解材料并生成候选；尚未写入数字之我…');
+        try {
+          const result = await invoke('previewImportText', {
+            text: text,
+            materialName: '其它 AI 对我的总结.txt',
+          });
+          renderView(result && result.view);
+          if (result && result.importPreview) renderImportPreview(result.importPreview);
+          else clearImportPreview();
+          setImportStatus(result && result.view && result.view.notice ? result.view.notice : '候选预览已生成。');
+        } catch (err) {
+          setImportStatus(err && err.message ? String(err.message) : '没能生成候选预览。');
+        } finally {
+          setBusy(false);
+        }
+      });
+    }
+    if (pickImportFile && fileInput) pickImportFile.addEventListener('click', () => fileInput.click());
+    if (fileInput) {
       fileInput.addEventListener('change', async () => {
         const file = fileInput.files && fileInput.files[0];
         fileInput.value = '';
         if (!file) {
-          setNotice('没能取得这份资料。');
           return;
         }
         const filePath =
           (api().pathForFile && api().pathForFile(file)) || file.path || '';
         if (!filePath) {
-          setNotice('没能取得这份资料的位置。');
+          setImportStatus('没能取得这份资料的位置。');
           return;
         }
+        setText('ds-import-file-name', file.name || filePath.split(/[\\/]/).pop());
         setBusy(true);
+        setImportStatus('正在本机读取文件并生成候选；尚未写入数字之我…');
         try {
-          const result = await invoke('import', { filePath: filePath });
+          const result = await invoke('previewImportFile', { filePath: filePath });
           renderView(result && result.view);
+          if (result && result.importPreview) renderImportPreview(result.importPreview);
+          else clearImportPreview();
+          setImportStatus(result && result.view && result.view.notice ? result.view.notice : '候选预览已生成。');
         } catch (err) {
-          setNotice('没能从资料里了解你。');
+          setImportStatus(err && err.message ? String(err.message) : '没能从资料里生成候选。');
         } finally {
           setBusy(false);
         }
+      });
+    }
+    if (applyImport) {
+      applyImport.addEventListener('click', async () => {
+        if (!activeImportPreviewId) return;
+        setBusy(true);
+        setImportStatus('正在把预览内容加入候选并保存来源…');
+        try {
+          const result = await invoke('applyImportPreview', { previewId: activeImportPreviewId });
+          renderView(result && result.view);
+          clearImportPreview();
+          const input = $('ds-import-summary-input');
+          if (input) input.value = '';
+          setText('ds-import-file-name', '');
+          setImportStatus(result && result.view && result.view.notice ? result.view.notice : '已加入候选。');
+        } catch (err) {
+          setImportStatus(err && err.message ? String(err.message) : '本次导入没有完成。');
+        } finally {
+          setBusy(false);
+        }
+      });
+    }
+    if (cancelImport) {
+      cancelImport.addEventListener('click', async () => {
+        const previewId = activeImportPreviewId;
+        clearImportPreview();
+        if (previewId) await invoke('cancelImportPreview', { previewId: previewId }).catch(() => undefined);
+        setImportStatus('已取消本次导入，没有写入任何内容。');
       });
     }
     if (openLedger) {

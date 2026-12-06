@@ -12,6 +12,7 @@ const crypto = require("node:crypto");
 const { pathToFileURL } = require("node:url");
 const { installApplicationMenu } = require("./app-menu.cjs");
 const { loadBrand, publicBrandView } = require("./brand.cjs");
+const { version: APP_VERSION } = require("../package.json");
 /** Brand Kit：官方默认 digitalme-v2；白标用独立 userDataDirName，避免串读用户数据。 */
 const RUNTIME_BRAND = loadBrand();
 const DISPLAY_NAME = RUNTIME_BRAND.productName || "兔机米";
@@ -52,7 +53,6 @@ let mainWindow = null;
 const activeTalkAborts = new Set();
 const pendingFolderAccess = new Map();
 let activeTalkProgressRequestId = "";
-
 function currentTalkTurnSignal() {
   try {
     const mod = require(path.join(__dirname, "..", "dist", "intelligence", "service.js"));
@@ -180,6 +180,7 @@ function buildBootInfo(model, appRoot, remoteCapabilityStatus) {
   const { readMode } = require("./institution-adapter.cjs");
   const institution = readMode(app.getPath("userData"));
   return {
+    appVersion: APP_VERSION,
     modelReady: managedReady || model.ok === true,
     modelMeta:
       managedReady && aiPath === "managed"
@@ -222,6 +223,7 @@ async function bootstrapRuntime() {
   } = require(path.join(appRoot, "dist", "runtime", "digitalme-runtime"));
   const { createCommandBus } = require(path.join(appRoot, "dist", "runtime", "command-bus"));
   const { resolveModelConfig } = require(path.join(__dirname, "bootstrap-secrets.cjs"));
+  let identityCipher = null;
   try {
     const {
       createElectronSafeStorageCipherAdapter,
@@ -234,7 +236,8 @@ async function bootstrapRuntime() {
       "transport-factory",
     ));
     if (isElectronSafeStorageAvailable(safeStorage)) {
-      setCommCipher(createElectronSafeStorageCipherAdapter(safeStorage));
+      identityCipher = createElectronSafeStorageCipherAdapter(safeStorage);
+      setCommCipher(identityCipher);
     }
   } catch {
     /* 通信密钥适配可选 */
@@ -444,6 +447,108 @@ async function bootstrapRuntime() {
             ...webDiscoveryRuntime,
           },
   );
+  // Development-only, quote-only Sandbox merchant connection. The merchant
+  // secret remains in its isolated process; packaged builds never read it.
+  if (!app.isPackaged && process.env.DIGITALME_PAYPAL_SANDBOX_QUOTE === "1") {
+    const quoteConnectionFile = path.join(appRoot, "build", "local-services", "payment-sandbox", "paypal", "merchant-quote-listener.json");
+    try {
+      const connection = JSON.parse(fs.readFileSync(quoteConnectionFile, "utf8"));
+      if (connection.trust?.environment !== "sandbox" || connection.trust?.provider !== "paypal" ||
+          connection.trust?.merchantId !== "K3ATWE8U9PWVQ" ||
+          connection.trust?.publicKeys?.length !== 1 ||
+          connection.trust.publicKeys[0]?.kid !== "i6OqIkTfchzcm6d2WKMp8qFkBYDPCjVv7WQFydNSsHs") {
+        throw new Error("sandbox_quote:merchant_key_mismatch");
+      }
+      if (!Number.isSafeInteger(connection.pid) || connection.pid <= 0) throw new Error("sandbox_quote:listener_missing");
+      try { process.kill(connection.pid, 0); }
+      catch {
+        fs.rmSync(quoteConnectionFile, { force: true });
+        throw new Error("sandbox_quote:listener_stopped");
+      }
+      if (process.env.DIGITALME_PAYPAL_SANDBOX_PURCHASE !== "1") {
+        delete connection.purchaseUrl;
+        delete connection.statusUrl;
+        delete connection.refundUrl;
+        delete connection.refundStatusUrl;
+      }
+      options.paypalSandboxQuoteConnection = connection;
+    } catch {
+      console.warn("[digitalme] PayPal Sandbox 报价服务未连接");
+    }
+  }
+  const consumerIssuer = String(
+    process.env.DIGITALME_TUJIMI_OIDC_ISSUER || process.env.DIGITALME_AUTH0_ISSUER || "",
+  ).trim();
+  const consumerClientId = String(
+    process.env.DIGITALME_TUJIMI_OIDC_CLIENT_ID || process.env.DIGITALME_AUTH0_CLIENT_ID || "",
+  ).trim();
+  const registryUrl = String(process.env.DIGITALME_TUJIMI_REGISTRY_URL || "").trim();
+  const receiptIssuer = String(process.env.DIGITALME_TUJIMI_RECEIPT_ISSUER || "").trim();
+  const receiptAudience = String(
+    process.env.DIGITALME_TUJIMI_RECEIPT_AUDIENCE || "digitalme-desktop",
+  ).trim();
+  const receiptJwksJson = String(process.env.DIGITALME_TUJIMI_RECEIPT_JWKS_JSON || "").trim();
+  const identityRequested = [
+    consumerIssuer,
+    consumerClientId,
+    registryUrl,
+    receiptIssuer,
+    receiptJwksJson,
+  ].some(Boolean);
+  if (identityRequested) {
+    if (!identityCipher && isElectronTestHarness()) {
+      const { createAesGcmCipherAdapter } = require(path.join(
+        appRoot,
+        "dist",
+        "infrastructure",
+        "secret-store",
+      ));
+      identityCipher = createAesGcmCipherAdapter(Buffer.alloc(32, 61));
+      require(path.join(appRoot, "dist", "subject-comm", "transport-factory")).setCommCipher(identityCipher);
+    }
+    if (!identityCipher) throw new Error("兔机米账号开发沙箱需要可用的系统安全存储");
+    if (!consumerIssuer || !consumerClientId || !registryUrl || !receiptIssuer || !receiptJwksJson) {
+      throw new Error("兔机米账号开发沙箱配置不完整");
+    }
+    const {
+      createTujimiIdentityDesktopClientFactory,
+      parseTrustedReceiptJwks,
+    } = require(path.join(appRoot, "dist", "identity", "tujimi-identity-desktop"));
+    options.tujimiIdentityClientFactory = createTujimiIdentityDesktopClientFactory({
+      cipher: identityCipher,
+      configuration: {
+        environment: "development_sandbox",
+        contactsEnabled: process.env.DIGITALME_TUJIMI_CONTACTS_ENABLED === "1",
+        provider: {
+          id: "auth0-owner-development-consumer",
+          displayName: "Auth0 合成账号开发沙箱",
+          issuer: consumerIssuer,
+          clientId: consumerClientId,
+          redirectUri: String(
+            process.env.DIGITALME_TUJIMI_OIDC_REDIRECT_URI ||
+              "http://127.0.0.1:43121/callback",
+          ).trim(),
+          scopes: ["openid", "profile"],
+          clientAuthentication: { method: "none" },
+          securityProfile: "oidc-code-pkce",
+          allowLoopbackRedirect: true,
+          // 源码开发门可使用本机标准 OIDC Provider；安装包继续要求 HTTPS issuer。
+          allowInsecureLoopback: !app.isPackaged,
+          audience: String(
+            process.env.DIGITALME_TUJIMI_OIDC_AUDIENCE ||
+              "https://identity.tujimi.example/registry",
+          ).trim(),
+        },
+        registry: {
+          baseUrl: registryUrl,
+          expectedReceiptIssuer: receiptIssuer,
+          expectedReceiptAudience: receiptAudience,
+          trustedReceiptPublicKeys: parseTrustedReceiptJwks(receiptJwksJson),
+          allowInsecureLoopback: true,
+        },
+      },
+    });
+  }
   if (process.env.DIGITALME_V2_DIGITAL_SELF_STUB === "1") {
     const stub = require(path.join(__dirname, "digital-self-test-stub.cjs"));
     options.digitalSelfChat = stub.chat;
@@ -834,7 +939,18 @@ function registerIpc() {
         activeTalkProgressRequestId = requestId;
         runtime.setTalkAbortSignal(ac.signal);
         try {
-          return await bus.invoke(name, input || {});
+          const result = await bus.invoke(name, input || {});
+          if (input && input.paymentAction && result.paymentCheckout) {
+            const checkout = result.paymentCheckout;
+            if (input.paymentAction.kind === "confirm" && checkout.approvalUrl) {
+              const url = new URL(checkout.approvalUrl);
+              if (url.protocol !== "https:" || url.hostname !== "www.sandbox.paypal.com" ||
+                  url.username || url.password || url.hash) throw new Error("payment_contract:checkout_rejected");
+              await shell.openExternal(url.href);
+            }
+            return { ...result, paymentCheckout: { status: checkout.status } };
+          }
+          return result;
         } finally {
           activeTalkAborts.delete(ac);
           if (activeTalkProgressRequestId === requestId) activeTalkProgressRequestId = previousProgressRequestId;
@@ -1041,6 +1157,9 @@ function registerIpc() {
   });
 
   ipcMain.handle("shell:pickSaveDirectory", async () => {
+    if (isElectronTestHarness() && process.env.DIGITALME_V2_TEST_SAVE_DIR) {
+      return path.resolve(String(process.env.DIGITALME_V2_TEST_SAVE_DIR));
+    }
     const result = await dialog.showOpenDialog(mainWindow, {
       properties: ["openDirectory", "createDirectory"],
     });

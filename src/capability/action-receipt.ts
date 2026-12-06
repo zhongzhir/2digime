@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import type { CapabilityOutput, RemoteLifecycleStatus } from './adapter';
 import type { CandidateVerificationResult } from './candidate-artifact-verify';
 import type { RemoteAuthorizationProjection } from './remote-authorization';
+import type { PaymentEvidence } from '../authorization/payment-contract';
 
 /**
  * Action Receipt — Artifact bundle / audit 附件,不是新的权威 Store。
@@ -22,6 +23,8 @@ export interface ActionReceipt {
   adapterVersion: string;
   endpoint?: string;
   remoteExecutionId?: string;
+  /** Untrusted on disk until reverified; append through attachPaymentEvidence only. */
+  paymentEvidence?: PaymentEvidence[];
   /**
    * 协议与来源映射(审计)。不得作为用户面文案。
    * 例: protocol=a2a, version=1.0, remoteTaskId=...

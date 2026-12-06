@@ -44,6 +44,9 @@ export function projectRemoteAuthorization(
   input: ProjectAuthorizationInput,
 ): RemoteAuthorizationProjection {
   const grant = input.grant ?? null;
+  if (grant?.scope.payment) {
+    throw new Error('付款授权不能降级为通用远端执行授权');
+  }
   if (grant?.grantee.kind === 'owned_subject') {
     throw new Error('Owner→Subject 委托不能直接作为远端 Capability/Subject 的再委托授权');
   }

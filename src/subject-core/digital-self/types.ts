@@ -82,6 +82,10 @@ export type DigitalSelfAction =
   | 'read'
   | 'tell'
   | 'import'
+  | 'previewImportText'
+  | 'previewImportFile'
+  | 'applyImportPreview'
+  | 'cancelImportPreview'
   | 'confirm'
   | 'correct'
   | 'delete'
@@ -114,12 +118,31 @@ export interface DigitalSelfView {
 export interface DigitalSelfCommandInput {
   action: DigitalSelfAction;
   text?: string;
+  materialName?: string;
+  previewId?: string;
   understandingId?: string;
   filePath?: string;
+}
+
+export interface DigitalSelfImportPreviewItem {
+  text: string;
+  facet: DigitalSelfFacet;
+  confirmationLabel: '将作为候选' | '需要你重点确认';
+}
+
+export interface DigitalSelfImportPreview {
+  id: string;
+  materialName: string;
+  formatLabel: '普通资料' | 'JSON 资料' | 'AI 对话导出包';
+  messageCount?: number;
+  conversationCount?: number;
+  items: DigitalSelfImportPreviewItem[];
+  warning?: string;
 }
 
 export interface DigitalSelfCommandOutput {
   /** 本轮模型提议；不写 self，交由同一 Thread 持久化。 */
   goalUpdate?: CurrentGoalUpdate;
+  importPreview?: DigitalSelfImportPreview;
   view: DigitalSelfView;
 }

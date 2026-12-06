@@ -14,5 +14,6 @@ export type {
   DigitalSelfView,
   DigitalSelfCommandInput,
   DigitalSelfCommandOutput,
+  DigitalSelfImportPreview,
   Understanding,
 } from './types';

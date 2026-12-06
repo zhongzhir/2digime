@@ -41,6 +41,8 @@ export interface CommandMap {
     output: {
       subjectId: string;
       displayName: string;
+      identityLayers: import('../identity/identity-layers').IdentityLayers;
+      tujimiIdentity?: import('../identity/tujimi-identity-desktop').TujimiIdentityAvailability;
       username?: string;
       bio?: string;
       email?: string;
@@ -968,6 +970,19 @@ export interface CommandMap {
         | 'createInvite'
         | 'acceptInvite'
         | 'listPeers'
+        | 'listContacts'
+        | 'lookupContact'
+        | 'sendContactRequest'
+        | 'syncContacts'
+        | 'listMessages'
+        | 'sendMessage'
+        | 'stopMessage'
+        | 'receiveContactInvite'
+        | 'acceptContactInvite'
+        | 'rejectContactInvite'
+        | 'removeContact'
+        | 'blockContact'
+        | 'unblockContact'
         | 'retryOutbox'
         | 'pullRemote';
       peerPackageDir?: string;
@@ -977,6 +992,13 @@ export interface CommandMap {
       intent?: string;
       relayUrl?: string;
       inviteJson?: string;
+      contactRequestId?: string;
+      contactSubjectId?: string;
+      contactHandle?: string;
+      contactBinding?: string;
+      messageId?: string;
+      messageText?: string;
+      messageReadThrough?: string;
       signal?: {
         intent: string;
         seeking: string[];
@@ -1004,6 +1026,14 @@ export interface CommandMap {
       transitionPhase?: string;
       inviteJson?: string;
       peerDisplayName?: string;
+      contactBook?: Awaited<ReturnType<import('../subject-comm/identity-store').CommIdentityStore['contactSnapshot']>>;
+      contactRequest?: import('../subject-comm/identity-store').ContactInvitation;
+      contactLookup?: { token: string; contact: import('../subject-comm/contact-protocol').ContactBinding };
+      contactsOnline?: boolean;
+      contactNotice?: string;
+      messageSaved?: boolean;
+      messageView?: Awaited<ReturnType<import('../subject-comm/contact-network').ContactNetworkClient['messages']>>;
+      safetyCode?: string;
       submitted?: number;
       failed?: number;
       /** outbox 中仍待投递（pending|failed）的条数；0 表示已全部提交到 Relay */
@@ -1051,11 +1081,21 @@ export interface CommandMap {
         | 'read'
         | 'tell'
         | 'import'
+        | 'previewImportText'
+        | 'previewImportFile'
+        | 'applyImportPreview'
+        | 'cancelImportPreview'
         | 'confirm'
         | 'correct'
         | 'delete'
         | 'ignore'
+        | 'export'
+        | 'inspectRestore'
+        | 'restore'
         | 'identityUpdate'
+        | 'tujimiIdStartLogin'
+        | 'tujimiIdFinishLogin'
+        | 'tujimiIdCancelLogin'
         | 'automationCreate'
         | 'automationList'
         | 'automationPause'
@@ -1064,14 +1104,19 @@ export interface CommandMap {
         | 'automationTrigger'
         | 'automationConfirm';
       text?: string;
+      materialName?: string;
+      previewId?: string;
       displayName?: string;
       username?: string;
       bio?: string;
       email?: string;
       phone?: string;
       avatarFilePath?: string;
+      tujimiIdHandle?: string;
+      tujimiIdFlowId?: string;
       understandingId?: string;
       filePath?: string;
+      targetDir?: string;
       automationId?: string;
       receiptId?: string;
       eventKey?: string;
@@ -1095,17 +1140,28 @@ export interface CommandMap {
       duplicate?: boolean;
       identity?: {
         displayName: string;
+        identityLayers: import('../identity/identity-layers').IdentityLayers;
+        tujimiIdentity?: import('../identity/tujimi-identity-desktop').TujimiIdentityAvailability;
         username?: string;
         bio?: string;
         email?: string;
         phone?: string;
         avatarDataUrl?: string;
       };
+      exportPath?: string;
+      restorePath?: string;
+      portability?: import('../subject-core/digital-self/portable-package').PortableDigitalSelfPreview;
+      importPreview?: import('../subject-core/digital-self').DigitalSelfImportPreview;
+      tujimiIdClaim?: {
+        flowId: string;
+        authorizationUrl: string;
+      };
     };
   };
   'talk': {
     input: {
       text?: string;
+      paymentAction?: { kind: 'confirm' | 'status' | 'refund' | 'refund_status'; offerExecutionId: string };
       contextPaths?: string[];
       /** UI request identity for real provider-event projection. */
       requestId?: string;
@@ -1114,6 +1170,8 @@ export interface CommandMap {
     };
     output: {
       view: import('../intelligence').TalkView;
+      paymentCheckout?: { status: 'created' | 'awaiting_buyer' | 'approved' | 'paid' | 'closed' | 'unknown'; approvalUrl?: string };
+      paymentRefund?: { status: 'not_requested' | 'pending' | 'refunded' | 'failed' | 'unknown' };
     };
   };
   'content': {

@@ -3,3 +3,8 @@ export * from './openid-client-adapter';
 export * from './owner-identity-store';
 export * from './institution-federation';
 export * from './owner-delegation-credential';
+export * from './identity-layers';
+export * from './consumer-account-oidc';
+export * from './tujimi-id-receipt';
+export * from './tujimi-identity-registry';
+export * from './tujimi-identity-desktop';

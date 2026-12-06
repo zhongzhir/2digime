@@ -1,5 +1,5 @@
 /**
- * 稳定性收口已迁到当前用户路径：与兔机米的对话列表、发送和取消。
+ * 稳定性收口已迁到当前用户路径：对话列表、发送和取消。
  * 不恢复已隐藏的 #nav-work，也不再点击做事工作台。
  */
 import test from 'node:test';
@@ -16,6 +16,7 @@ test('对话隔离：A 的迟到结果不得写进新建的 B；回到 A 才看�
   const { page } = harness;
   try {
     await skipWelcomeAndEnterShell(page);
+    await page.setViewportSize({ width: 1024, height: 768 });
     await page.locator('#chat-input').fill('alpha-unique-token-aaa 请先记下');
     await page.locator('#btn-chat-send').click();
     await page.locator('#btn-chat-cancel').waitFor({ state: 'visible', timeout: 8_000 });
@@ -33,13 +34,14 @@ test('对话隔离：A 的迟到结果不得写进新建的 B；回到 A 才看�
   }
 });
 
-test('历史对话超过 50 条仍留在与兔机米的列表里，选中后不丢', { timeout: 240_000 }, async () => {
+test('历史对话超过 50 条仍留在对话列表里，选中后不丢', { timeout: 240_000 }, async () => {
   const harness = await launchDigitalMeElectron({
     extraEnv: { DIGITALME_V2_TALK_STUB: '1' },
   });
   const { page } = harness;
   try {
     await skipWelcomeAndEnterShell(page);
+    await page.setViewportSize({ width: 1024, height: 768 });
     await page.evaluate(`(async () => {
       const api = window.digitalMe;
       for (let i = 0; i < 55; i += 1) {
@@ -64,7 +66,7 @@ test('历史对话超过 50 条仍留在与兔机米的列表里，选中后不�
   }
 });
 
-test('与兔机米发送中可以取消，取消前状态不会被第二次点击清掉', { timeout: 120_000 }, async () => {
+test('对话发送中可以取消，取消前状态不会被第二次点击清掉', { timeout: 120_000 }, async () => {
   const harness = await launchDigitalMeElectron({
     extraEnv: {
       DIGITALME_V2_TALK_STUB: '1',

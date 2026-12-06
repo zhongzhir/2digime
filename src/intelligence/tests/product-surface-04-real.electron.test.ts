@@ -160,7 +160,7 @@ test('04 真实入口：导航 + A–E 同一交流', { timeout: 2_400_000 }, as
     })()`)) as { dir: string };
     const workBefore = await workStateFingerprint(locStart.dir);
 
-    assert.equal((await harness.page.locator('#nav-chat').innerText()).trim(), '与兔机米');
+    assert.equal((await harness.page.locator('#nav-chat').innerText()).trim(), '对话');
     assert.equal((await harness.page.locator('#nav-discover').innerText()).trim(), '发现');
     assert.equal(await harness.page.locator('#nav-subject').isVisible(), true);
     assert.equal(await harness.page.locator('#nav-settings').isVisible(), true);

@@ -16,7 +16,7 @@
       <header id="product-header" class="topbar shell-topbar" hidden>
         <p class="brand-sm">兔机米</p>
         <nav class="main-nav" aria-label="主导航">
-          <button type="button" class="nav-item active" data-nav="chat" id="nav-chat" aria-keyshortcuts="Control+1">与兔机米</button>
+          <button type="button" class="nav-item active" data-nav="chat" id="nav-chat" aria-keyshortcuts="Control+1">对话</button>
           <button type="button" class="nav-item" data-nav="discover" id="nav-discover" aria-keyshortcuts="Control+2">发现</button>
           <button type="button" class="nav-item" data-nav="subject" id="nav-subject" aria-keyshortcuts="Control+3">数字之我</button>
           <button type="button" class="nav-item" data-nav="settings" id="nav-settings" aria-keyshortcuts="Control+4">我的</button>
@@ -106,23 +106,57 @@
 
       <section id="view-settings" class="view" hidden>
         <header class="page-heading">
-          <h1>我的</h1>
-          <p class="page-lead">设置你的身份，并查看兔机米使用的 AI 能力与本机数据。</p>
-          <button type="button" id="btn-settings-back">返回</button>
+          <h1>账户与设置</h1>
+          <button type="button" id="btn-settings-back" hidden>返回</button>
         </header>
         <div class="welcome-actions settings-panel">
           <section id="my-profile-slot" class="my-profile-slot" aria-label="身份"></section>
+          <details id="contacts-panel" class="settings-card contacts-panel" hidden>
+            <summary>联系人 <span id="contacts-count" class="muted tiny"></span></summary>
+            <div class="contacts-content">
+              <div class="row contacts-actions">
+                <button type="button" id="btn-contact-add">添加联系人</button>
+                <button type="button" id="btn-contact-refresh" class="ghost" hidden>刷新</button>
+                <button type="button" id="btn-contact-share" class="ghost" hidden>生成邀请</button>
+                <button type="button" id="btn-contact-export" class="ghost" hidden>导出</button>
+              </div>
+              <form id="contact-search-form" hidden>
+                <label class="field"><span>兔机米号</span><input id="contact-handle-input" type="text" maxlength="20" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="输入完整号码" required></label>
+                <div class="row"><button type="submit">查找</button><button type="button" id="btn-contact-search-close" class="ghost">取消</button></div>
+                <div id="contact-search-result" class="contact-search-result" hidden></div>
+              </form>
+              <form id="contact-invite-form" hidden>
+                <label class="field"><span>对方的邀请</span><textarea id="contact-invite-input" rows="3" maxlength="16384" placeholder="粘贴邀请内容" required></textarea></label>
+                <div class="row"><button type="submit" class="primary">查看邀请</button><button type="button" id="btn-contact-cancel" class="ghost">取消</button></div>
+              </form>
+              <p id="contacts-unconfigured" class="muted tiny" hidden>暂时无法添加新联系人。</p>
+              <section id="contact-requests-section" hidden>
+                <h3>连接请求</h3>
+                <ul id="contact-requests" class="contact-list"></ul>
+              </section>
+              <p id="contacts-empty" class="muted">还没有联系人。</p>
+              <ul id="contacts-list" class="contact-list"></ul>
+              <details id="contact-message-history" hidden><summary>消息记录</summary><ul id="contact-message-sessions" class="contact-list"></ul></details>
+              <section id="contact-outgoing-section" hidden><h3>已发送</h3><ul id="contact-outgoing" class="contact-list"></ul></section>
+              <details id="contacts-blocked-section" hidden><summary>已拉黑</summary><ul id="contacts-blocked" class="contact-list"></ul></details>
+              <section id="contact-share" hidden>
+                <label class="field"><span>邀请内容</span><textarea id="contact-invite-output" rows="3" readonly></textarea></label>
+                <p class="muted tiny">通过熟悉的渠道发给对方。双方添加后才能连接。</p>
+                <details id="contact-safety-code"><summary>安全码</summary><code id="contact-own-code"></code></details>
+                <div class="row"><button type="button" id="btn-contact-copy">复制邀请</button><button type="button" id="btn-contact-share-close" class="ghost">收起</button></div>
+              </section>
+              <p id="contacts-notice" class="muted tiny" role="status" aria-live="polite"></p>
+            </div>
+          </details>
           <section class="settings-card settings-model my-core-card">
-          <h2>AI 能力</h2>
-          <p class="muted">普通使用无需配置。需要最新信息时，兔机米会自动联网查找。</p>
-          <p id="ai-capability-state" class="connection-state" aria-live="polite">AI 能力：可用</p>
+          <h2>AI 服务</h2>
+          <p id="ai-capability-state" class="connection-state" aria-live="polite">正在检查…</p>
           <p id="ai-service-label" class="meta">服务：兔机米提供（推荐）</p>
           <p id="ai-allowance-label" class="meta" hidden></p>
           <p id="institution-status" class="connection-state" aria-live="polite" hidden></p>
 
           <details id="advanced-ai-capability" class="advanced-connection">
             <summary>更换 AI 服务</summary>
-            <p class="muted tiny">只有希望使用自己的 AI 服务时才需要打开。</p>
             <fieldset class="field">
               <legend>服务</legend>
               <label class="choice">
@@ -280,11 +314,11 @@
           </section>
 
           <section class="settings-card settings-local my-core-card">
-          <h2>本机与数据</h2>
-          <p class="muted">你的资料、密钥和授权保存在本机。兔机米只会访问你明确允许的文件夹。</p>
+          <h2>隐私与数据</h2>
+          <p class="muted">资料保存在本机。</p>
           <details class="local-data-access">
-          <summary>查看文件访问权限</summary>
-          <p class="muted tiny">可以逐项撤销；以后需要时，兔机米会重新征求你的同意。</p>
+          <summary>文件访问权限</summary>
+          <p class="muted tiny">只访问已授权的文件夹，可随时撤销。</p>
           <ul id="filesystem-grant-list" class="collab-entry-list"></ul>
           <p id="filesystem-grant-empty" class="empty-hint">目前没有文件夹访问权限。</p>
           <p id="filesystem-grant-status" class="status" aria-live="polite"></p>
@@ -373,11 +407,15 @@
       <section id="view-shell" class="view" hidden>
         <section id="panel-chat" class="shell-panel chat-panel chat-with-sessions" data-panel="chat">
           <aside id="chat-session-aside" class="chat-session-aside" aria-label="历史对话">
-            <button type="button" id="btn-chat-new" class="primary">新对话</button>
+            <div class="chat-sidebar-tools">
+              <button type="button" id="btn-chat-new" class="primary">新对话</button>
+              <button type="button" id="btn-chat-sidebar-toggle" class="ghost chat-sidebar-toggle" aria-expanded="true" aria-label="收起历史对话">收起</button>
+            </div>
             <ul id="chat-session-list" class="chat-session-list"></ul>
+            <p id="app-version" class="chat-sidebar-version" aria-label="应用版本"></p>
           </aside>
           <div class="chat-main">
-          <h1 class="page-title">与兔机米</h1>
+          <h1 class="page-title visually-hidden">对话</h1>
           <p class="page-lead" hidden></p>
           <div class="chat-stream">
             <div id="chat-context" class="chat-context muted tiny" hidden></div>
@@ -417,7 +455,7 @@
               </details>
               <div class="field talk-composer-field">
                 <label for="chat-input">告诉兔机米</label>
-                <textarea id="chat-input" rows="2" placeholder="想做什么，直接说。"></textarea>
+                <textarea id="chat-input" rows="1" placeholder="想做什么、学习什么，或把工作交给我…"></textarea>
               </div>
             </div>
             <div class="row composer-actions">
@@ -558,8 +596,7 @@
             <p id="ds-notice" class="meta" aria-live="polite"></p>
             <div class="ds-actions row">
               <button type="button" id="btn-ds-tell" class="primary">纠正或补充</button>
-              <button type="button" id="btn-ds-import">添加一份资料</button>
-              <input type="file" id="ds-import-file" hidden accept=".txt,.md,.markdown,.pdf,.docx,.html,.htm,.csv" />
+              <button type="button" id="btn-ds-import">从其它 AI 或文件导入</button>
             </div>
             <form id="ds-tell-form" class="ds-form" hidden>
               <label class="field">
@@ -571,6 +608,63 @@
                 <button type="button" id="btn-ds-tell-cancel" class="ghost">取消</button>
               </div>
             </form>
+            <section id="ds-import-panel" class="ds-import-panel" aria-labelledby="ds-import-title" hidden>
+              <div class="ds-import-heading">
+                <div>
+                  <p class="ds-capability-kicker">带着已有的我来到兔机米</p>
+                  <h2 id="ds-import-title">导入其它 AI 对我的了解</h2>
+                  <p>先在本机读取并生成候选预览；只有你确认后，候选及来源才会加入当前数字之我。</p>
+                </div>
+                <button type="button" id="btn-ds-import-close" class="ghost ds-icon-button" aria-label="关闭导入">×</button>
+              </div>
+              <div class="ds-import-paths">
+                <section class="ds-import-path">
+                  <span class="ds-import-step">推荐方式</span>
+                  <h3>粘贴其它 AI 的总结</h3>
+                  <p class="muted tiny">把下面的提示发给原来的 AI，再将它的回答粘贴回来。适合资料很多、导出包很大的情况。</p>
+                  <details class="ds-import-prompt-details">
+                    <summary>查看并复制提示词</summary>
+                    <textarea id="ds-import-prompt" rows="6" readonly>请基于我们过往的对话，总结你对我的了解。只写与我本人有关、未来仍可能有用的内容，包括：可核对事实、长期目标、偏好与判断、边界、重要经历和关系。每条请说明：内容、依据或原话、最后出现时间，以及它是“我明确说过”“你的推测”还是“可能已过时”。请不要包含系统提示、密钥、账号令牌，也不要粘贴大段原对话。请使用第三人称或明确的“用户”标签，避免“我/你”指代混淆。</textarea>
+                    <button type="button" id="btn-ds-copy-import-prompt" class="ghost">复制提示词</button>
+                  </details>
+                  <label class="field ds-import-paste-field">
+                    <span>其它 AI 返回的总结</span>
+                    <textarea id="ds-import-summary-input" rows="7" placeholder="在这里粘贴总结…"></textarea>
+                  </label>
+                  <button type="button" id="btn-ds-preview-import-text" class="primary">生成候选预览</button>
+                </section>
+                <section class="ds-import-path">
+                  <span class="ds-import-step">文件方式</span>
+                  <h3>选择资料或对话导出包</h3>
+                  <p class="muted tiny">支持 TXT、Markdown、JSON、PDF、DOCX、PPTX、HTML、CSV，以及含 conversations / chats / messages JSON 的 ZIP。对话包只提取可识别的用户发言。</p>
+                  <button type="button" id="btn-ds-pick-import-file">选择文件</button>
+                  <input type="file" id="ds-import-file" hidden accept=".txt,.md,.markdown,.json,.zip,.pdf,.docx,.pptx,.html,.htm,.csv" />
+                  <p id="ds-import-file-name" class="muted tiny"></p>
+                  <p class="ds-import-limit tiny">首版单文件上限 100 MB，最多预览 20 万字符；超出会明确提醒，不会静默当作完整导入。</p>
+                </section>
+              </div>
+              <div class="ds-import-safety">
+                <strong>不会直接覆盖现有认知</strong>
+                <span>外部 AI 的总结和历史对话都只是材料。敏感、冲突或推测内容会标为需要重点确认。</span>
+              </div>
+              <p id="ds-import-status" class="meta" aria-live="polite"></p>
+              <section id="ds-import-preview" class="ds-import-preview" hidden>
+                <div class="ds-import-preview-heading">
+                  <div>
+                    <h3>写入前预览</h3>
+                    <p id="ds-import-preview-meta" class="muted tiny"></p>
+                  </div>
+                  <span id="ds-import-preview-count" class="ds-recognition-count">0</span>
+                </div>
+                <p id="ds-import-preview-warning" class="ds-import-warning tiny" hidden></p>
+                <ul id="ds-import-preview-list" class="ds-import-preview-list"></ul>
+                <p id="ds-import-preview-empty" class="muted tiny" hidden>没有发现需要加入数字之我的内容。</p>
+                <div class="row ds-import-preview-actions">
+                  <button type="button" id="btn-ds-apply-import" class="primary">加入候选</button>
+                  <button type="button" id="btn-ds-cancel-import" class="ghost">取消本次导入</button>
+                </div>
+              </section>
+            </section>
             <div id="ds-overview" class="ds-overview">
               <p id="ds-overview-summary" class="ds-overview-summary muted"></p>
               <div id="ds-overview-body" class="ds-overview-body"></div>
@@ -586,29 +680,94 @@
               </div>
               <div id="ds-groups" class="ds-groups"></div>
             </div>
-            <p id="ds-empty" class="empty-hint">还没有任何了解。在「与兔机米」里说话，或在这里补充一件事。</p>
+            <p id="ds-empty" class="empty-hint">还没有任何了解。在「对话」里说话，或在这里补充一件事。</p>
           </section>
+          <aside id="ds-overview-aside" class="ds-overview-aside" aria-label="数字之我数据与说明">
+            <section class="ds-capability-card ds-portability-card" aria-labelledby="ds-portability-title">
+              <p class="ds-capability-kicker">由你掌握</p>
+              <h2 id="ds-portability-title">我的数据</h2>
+              <p class="muted tiny">下载包含认知、来源和校验清单的数据包；恢复时只会新建另一套数字之我，不覆盖当前内容。</p>
+              <div class="ds-portability-actions">
+                <button type="button" id="btn-ds-export" class="primary">下载数字之我</button>
+                <button type="button" id="btn-ds-restore" class="ghost">从数据包恢复</button>
+              </div>
+              <input type="file" id="ds-restore-file" hidden accept=".json,application/json" />
+              <p id="ds-portability-note" class="ds-portability-note muted tiny" aria-live="polite"></p>
+            </section>
+            <section class="ds-capability-card ds-understanding-guide" aria-labelledby="ds-understanding-guide-title">
+              <h2 id="ds-understanding-guide-title">这份认知如何形成</h2>
+              <ol>
+                <li><span>1</span><p><strong>来自真实交流</strong><small>只使用你说过的话和主动提供的资料。</small></p></li>
+                <li><span>2</span><p><strong>保留来源线索</strong><small>每条认知都能看到来源和确认状态。</small></p></li>
+                <li><span>3</span><p><strong>始终可以纠正</strong><small>你可以确认、更正、忽略或删除。</small></p></li>
+              </ol>
+              <p class="muted tiny ds-understanding-boundary">读取失败不会被当作“没有”；推测也不会冒充你已确认的事实。</p>
+            </section>
+            <section id="ds-relation-overview-card" class="ds-capability-card ds-relation-overview" aria-labelledby="ds-relation-overview-title" hidden>
+              <h2 id="ds-relation-overview-title">关系与协作</h2>
+              <p id="ds-relation-overview-summary" class="ds-capability-value"></p>
+              <ul id="ds-relation-overview-list" class="ds-relation-overview-list"></ul>
+            </section>
+          </aside>
           <aside id="ds-capability-panel" class="ds-capability-panel" aria-labelledby="ds-capability-title">
-            <div class="ds-capability-heading">
-              <h2 id="ds-capability-title">身份</h2>
-              <p>网络身份用于被识别和连接；需要办理高信任业务时，再使用实名认证。</p>
-            </div>
+            <h2 id="ds-capability-title" class="visually-hidden">个人资料</h2>
             <section class="ds-capability-card my-core-card" aria-labelledby="ds-identity-title">
               <div class="ds-identity-profile">
-                <div id="ds-identity-avatar-fallback" class="ds-identity-avatar" aria-hidden="true">我</div>
+                <div id="ds-identity-avatar-fallback" class="ds-identity-avatar" aria-hidden="true"><img alt="" /></div>
                 <img id="ds-identity-avatar" class="ds-identity-avatar" alt="个人头像" hidden />
                 <div>
-                  <h3 id="ds-identity-title">网络身份</h3>
+                  <h3 id="ds-identity-title">个人资料</h3>
                   <p id="ds-identity-name" class="ds-capability-value">正在读取…</p>
-                  <p id="ds-identity-username" class="ds-capability-state">兔机米号：尚未开通</p>
                 </div>
               </div>
-              <p id="ds-identity-bio" class="muted tiny">尚未设置个人简介。</p>
-              <p id="ds-identity-detail" class="muted tiny">网名和头像是你在兔机米网络中的公开身份。兔机米号开通后，其他人可用它找到并添加你。</p>
-              <button type="button" id="btn-ds-edit-identity" class="ghost ds-capability-manage">编辑网络身份</button>
+              <button type="button" id="btn-ds-edit-identity" class="ghost ds-profile-edit">编辑资料</button>
+              <p id="ds-identity-bio" class="muted tiny" hidden></p>
+              <dl class="ds-identity-details" aria-label="账户信息">
+                <div>
+                  <dt>兔机米号</dt>
+                  <dd class="ds-tujimi-id-value">
+                    <span id="ds-identity-username">尚未开通</span>
+                    <button type="button" id="btn-ds-open-tujimi-id" class="ghost ds-inline-action" hidden>开通</button>
+                    <button type="button" id="btn-ds-refresh-tujimi-id" class="ghost ds-inline-action" hidden>刷新状态</button>
+                  </dd>
+                </div>
+                <div class="ds-verification-row"><dt>实名认证</dt><dd><span id="ds-institution-state">未认证</span><span class="muted"> · 暂未开放</span></dd></div>
+              </dl>
+              <p id="ds-identity-detail" class="muted tiny" hidden></p>
+              <details class="ds-private-contacts">
+                <summary>联系方式<span class="muted">仅自己可见</span></summary>
+                <dl class="ds-identity-details">
+                  <div><dt>邮箱</dt><dd id="ds-identity-email">未填写</dd></div>
+                  <div><dt>手机号</dt><dd id="ds-identity-phone">未填写</dd></div>
+                </dl>
+              </details>
+              <form id="ds-tujimi-id-form" class="ds-tujimi-id-form" hidden>
+                <label class="field">
+                  <span>兔机米号</span>
+                  <input id="ds-tujimi-id-input" maxlength="20" minlength="4" pattern="[a-z][a-z0-9_-]{3,19}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="例如 zhangsan_01" required />
+                </label>
+                <p class="muted tiny">4–20 位，小写字母开头，可含数字、_ 和 -。</p>
+                <p class="muted tiny">仅供测试，请使用测试账号。</p>
+                <div class="row">
+                  <button type="submit" id="btn-ds-claim-tujimi-id" class="primary">登录并开通</button>
+                  <button type="button" id="btn-ds-cancel-tujimi-id" class="ghost">取消</button>
+                </div>
+              </form>
+              <p id="ds-tujimi-id-notice" class="muted tiny ds-tujimi-id-notice" aria-live="polite"></p>
+              <details class="ds-identity-technical">
+                <summary>技术信息</summary>
+                <p class="muted tiny">本机主体编号，用于数据迁移。</p>
+                <div class="ds-identity-subject-row">
+                  <code id="ds-identity-subject-id">正在读取…</code>
+                  <button type="button" id="btn-ds-copy-subject-id" class="ghost">复制</button>
+                </div>
+              </details>
               <form id="ds-identity-form" class="ds-identity-form" hidden>
-                <label class="field"><span>网名</span><input id="ds-identity-display-input" maxlength="40" placeholder="别人看到的名字，可以重复" required /></label>
+                <label class="field"><span>昵称</span><input id="ds-identity-display-input" maxlength="40" placeholder="别人看到的名字" required /></label>
                 <label class="field"><span>个人简介</span><textarea id="ds-identity-bio-input" maxlength="160" rows="2" placeholder="简单介绍自己"></textarea></label>
+                <label class="field"><span>邮箱</span><input id="ds-identity-email-input" type="email" maxlength="254" autocomplete="email" placeholder="选填，仅自己可见" /></label>
+                <label class="field"><span>手机号</span><input id="ds-identity-phone-input" type="tel" maxlength="24" autocomplete="tel" inputmode="tel" placeholder="选填，仅自己可见" /></label>
+                <p class="muted tiny ds-identity-form-boundary">联系方式尚不能用于登录或找回账户。</p>
                 <div class="row">
                   <button type="button" id="btn-ds-pick-avatar" class="ghost">选择头像</button>
                   <span id="ds-identity-avatar-choice" class="muted tiny"></span>
@@ -618,13 +777,6 @@
                   <button type="button" id="btn-ds-cancel-identity" class="ghost">取消</button>
                 </div>
               </form>
-            </section>
-            <section class="ds-capability-card ds-verification-card my-core-card" aria-labelledby="ds-verification-title">
-              <h3 id="ds-verification-title">实名认证</h3>
-              <p id="ds-institution-state" class="ds-capability-value">尚未认证</p>
-              <p class="muted tiny">办理金融、电信等需要真实身份的业务时使用。认证信息默认不公开，也不会改变你的网名。</p>
-              <button type="button" id="btn-ds-start-verification" class="ghost ds-capability-manage" aria-expanded="false">开始认证</button>
-              <p id="ds-verification-note" class="ds-verification-note muted tiny" hidden>实名认证服务正在准备中。接入安全认证服务后，将从这里开始。</p>
             </section>
             <section id="ds-institution-card" class="ds-capability-card" aria-labelledby="ds-institution-title" hidden>
               <h3 id="ds-institution-title">机构与服务</h3>
@@ -1396,10 +1548,10 @@
         </header>
         <div class="panel help-panel">
           <h1>帮助</h1>
-          <p id="help-topic-title" class="page-lead">日常使用这四个页面：与兔机米、发现、数字之我、我的。</p>
+          <p id="help-topic-title" class="page-lead">日常使用这四个页面：对话、发现、数字之我、我的。</p>
 
           <div class="help-topic" data-help-topic="chat" id="help-chat">
-            <h2>与兔机米</h2>
+            <h2>对话</h2>
             <p>在这里直接说话。聊天、把一件事做完、纠正对你的理解，都在这一页完成。</p>
             <ul class="help-list">
               <li>兔机米提供对话能力。若免费额度用完，可到「我的」使用自己的 AI 服务。</li>
@@ -1423,7 +1575,7 @@
             <h2>数字之我</h2>
             <p>查看它现在怎样理解你。来源可见，也可以纠正或删除。</p>
             <h3 id="help-growth" class="section-title">它如何了解你</h3>
-            <p id="help-chat-mention">主要来自你在「与兔机米」里说的话，以及你在这里做的纠正。</p>
+            <p id="help-chat-mention">主要来自你在「对话」里说的话，以及你在这里做的纠正。</p>
           </div>
 
           <div class="help-topic" data-help-topic="settings" id="help-settings">
@@ -1441,6 +1593,14 @@
         </div>
       </section>
     </div>
+    <dialog id="peer-chat-dialog" class="peer-chat-dialog" aria-labelledby="peer-chat-title">
+      <header class="peer-chat-header"><div><h2 id="peer-chat-title"></h2><span class="muted tiny">端到端加密</span></div><div class="row"><button type="button" id="peer-chat-refresh" class="ghost" aria-label="刷新消息">刷新</button><button type="button" id="peer-chat-close" class="ghost" aria-label="关闭消息">关闭</button></div></header>
+      <div id="peer-chat-messages" class="peer-chat-messages" role="log" aria-label="消息记录"></div>
+      <form id="peer-chat-form" class="peer-chat-form">
+        <textarea id="peer-chat-input" rows="2" maxlength="2000" aria-label="消息内容" placeholder="输入消息" required></textarea>
+        <div class="peer-chat-compose-actions"><span id="peer-chat-notice" class="muted tiny" role="status" aria-live="polite"></span><button id="peer-chat-send" type="submit" class="primary">发送</button></div>
+      </form>
+    </dialog>
     <script src="text-normalize.js"></script>
     <script src="bundle-quality-ui.js"></script>
     <script src="bundle-copy.js"></script>
@@ -1456,5 +1616,7 @@
     <script src="chat-sessions.js"></script>
     <script src="talk.js"></script>
     <script src="app.js"></script>
+    <script src="contacts.js"></script>
+    <script src="peer-messages.js"></script>
   </body>
 </html>

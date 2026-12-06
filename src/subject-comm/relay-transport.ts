@@ -173,7 +173,13 @@ export class RelayTransport implements SubjectTransport {
     let submitted = 0;
     let failed = 0;
     for (const item of await outbox.listPending()) {
+      if (item.wire.purpose === 'contact') continue;
       try {
+        const peer = await this.identity.getPeer(item.wire.toEndpointId);
+        if (!peer) {
+          await outbox.markCancelled(item.envelopeId);
+          continue;
+        }
         await client.submit(item.wire);
         await outbox.markSubmitted(item.envelopeId);
         submitted += 1;
@@ -206,6 +212,7 @@ export class RelayTransport implements SubjectTransport {
     let ok = 0;
     let rejected = 0;
     for (const wire of fetched.items || []) {
+      if (wire.purpose === 'contact') continue;
       try {
         const peer = await this.identity.getPeer(wire.fromEndpointId);
         if (!peer) {
@@ -294,6 +301,11 @@ export class RelayTransport implements SubjectTransport {
       );
     }
     if (opts.unreadOnly) items = items.filter((e) => !e.ackedAt);
+    // 删除或拉黑后，已缓存但未处理的消息也不得继续驱动业务。
+    if (opts.unreadOnly) {
+      const allowed = new Set((await this.identity.listPeers()).map((peer) => peer.endpointId));
+      items = items.filter((e) => allowed.has(parseRemoteEndpointRef(e.from.endpointRef) || ''));
+    }
     items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return items;
   }

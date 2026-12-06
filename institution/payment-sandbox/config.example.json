@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "alipay-sandbox-config/1",
+  "environment": "sandbox",
+  "appId": "REPLACE_FROM_SANDBOX_CONSOLE",
+  "sellerId": "REPLACE_FROM_SANDBOX_CONSOLE",
+  "gateway": "https://openapi-sandbox.dl.alipaydev.com/gateway.do",
+  "applicationPublicKey": "REPLACE_WITH_APPLICATION_PUBLIC_PEM",
+  "alipayPublicKey": "REPLACE_WITH_ALIPAY_SANDBOX_PUBLIC_PEM",
+  "privateKeyRef": "payment.alipay.sandbox.REPLACE_APP_ID.privateKey",
+  "notifyUrl": null,
+  "returnUrl": null
+}

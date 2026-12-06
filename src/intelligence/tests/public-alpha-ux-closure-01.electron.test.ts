@@ -37,7 +37,7 @@ test('Electron：Public Alpha UX closure 导航 / 发现 / 数字之我 / 我的
   try {
     await skipWelcomeAndEnterShell(harness.page);
     const navText = await harness.page.locator('.main-nav').innerText();
-    assert.match(navText, /与兔机米/);
+    assert.match(navText, /对话/);
     assert.match(navText, /发现/);
     assert.match(navText, /数字之我/);
     assert.match(navText, /我的/);
@@ -160,12 +160,12 @@ test('Electron：Public Alpha UX closure 导航 / 发现 / 数字之我 / 我的
       return el ? getComputedStyle(el).gridTemplateColumns : '';
     })()`);
     assert.equal(String(wide).split(' ').filter(Boolean).length >= 2, true, `desktop grid was ${wide}`);
-    assert.match(await harness.page.locator('#view-settings').innerText(), /AI 能力|AI 连接/);
-    assert.match(await harness.page.locator('#view-settings').innerText(), /联网发现/);
+    assert.match(await harness.page.locator('#view-settings').innerText(), /AI 服务/);
+    assert.equal(await harness.page.locator('.settings-search').isVisible(), false);
     assert.equal(await harness.page.locator('#model-provider').count(), 1);
     assert.equal(await harness.page.locator('#model-provider').isVisible(), false);
     assert.equal(await harness.page.locator('#gemini-search-api-key').isVisible(), false);
-    assert.equal(await harness.page.locator('#web-discovery-enabled').isVisible(), true);
+    assert.equal(await harness.page.locator('#web-discovery-enabled').isVisible(), false);
     await harness.page.setViewportSize({ width: 520, height: 900 });
     const narrow = await harness.page.evaluate(`(() => {
       const el = document.querySelector('#view-settings .settings-panel');

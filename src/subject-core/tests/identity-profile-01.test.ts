@@ -38,6 +38,13 @@ test('个人名片复用 Subject identity 权威并随包持久化', async () =>
     assert.equal(overview.phone, '138 0000 0000');
     assert.equal(overview.email, 'zhangsan@example.com');
     assert.match(overview.avatarDataUrl || '', /^data:image\/png;base64,/);
+    assert.equal(overview.identityLayers.name.uniqueness, 'not_required');
+    assert.equal(overview.identityLayers.tujimiId.status, 'not_opened');
+    assert.equal(overview.identityLayers.legacy.localUsername, 'zhangsan');
+    assert.equal(overview.identityLayers.contacts.visibility, 'private');
+    assert.equal(overview.identityLayers.contacts.email.hint, 'z***@example.com');
+    assert.equal(overview.identityLayers.contacts.phone.hint, '***0000');
+    assert.equal(overview.identityLayers.realName.status, 'not_verified');
 
     const manifest = JSON.parse(await fs.readFile(path.join(pkgDir, 'manifest.json'), 'utf8')) as {
       identity: { username?: string; avatarRef?: string };

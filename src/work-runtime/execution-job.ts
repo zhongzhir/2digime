@@ -1,4 +1,5 @@
 import { artifactIdForJob } from './artifact';
+import type { PaymentAttempt } from '../authorization/payment-contract';
 
 /**
  * ExecutionJob — 一次执行的唯一权威状态载体(domain model §2.5)。
@@ -168,6 +169,8 @@ export interface ExecutionJob {
    */
   materialUse?: JobMaterialUse;
   costActual?: { tokens?: number; durationMs?: number };
+  /** Frozen attempt binding, not a financial status. Recovery must query the original order. */
+  paymentAttempt?: PaymentAttempt;
   /**
    * 远端执行映射(可选) — 不是第二状态机。
    * 用户面权威仍是本地 Job 五态;此处仅关联 remote executionId。
@@ -248,6 +251,8 @@ export function transitionJob(job: ExecutionJob, to: JobStatus, at: string): Exe
 export type RecoveryAction = 'none' | 'commit_succeeded' | 'requeue' | 'mark_failed';
 
 export function recoverJobOnStartup(job: ExecutionJob, artifactExistsForJob: boolean): RecoveryAction {
+  // A local artifact/requeue is not proof of payment; an interrupted purchase requires a query.
+  if (job.paymentAttempt && !isTerminal(job.status)) return 'mark_failed';
   if (artifactExistsForJob && !isTerminal(job.status)) return 'commit_succeeded';
   if (job.status === 'succeeded' && !artifactExistsForJob) return 'mark_failed';
   if (isTerminal(job.status)) return 'none';

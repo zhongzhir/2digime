@@ -50,6 +50,19 @@
   // 当前展开的菜单（某场对话 id 或 "proj:<id>"）和它的子状态；重绘时保留
   const uiState = { menu: '', mode: '' };
 
+  function formatSessionDate(value) {
+    const date = new Date(value || '');
+    if (!Number.isFinite(date.getTime())) return '';
+    const now = new Date();
+    const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const startValue = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    const dayDiff = Math.round((startToday.getTime() - startValue.getTime()) / 86400000);
+    if (dayDiff === 0) return '今天';
+    if (dayDiff === 1) return '昨天';
+    if (date.getFullYear() === now.getFullYear()) return `${date.getMonth() + 1}月${date.getDate()}日`;
+    return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
+  }
+
   /**
    * listed: { currentId, sessions, projects }
    * actions: { open(id), manage(input) -> Promise }
@@ -76,8 +89,11 @@
       const li = el('li', 'chat-session-item');
       li.dataset.sessionId = session.id;
       const row = el('div', 'chat-session-row');
-      const open = el('button', 'ghost chat-session-title', session.title || '新对话');
+      const open = el('button', 'ghost chat-session-title');
       open.type = 'button';
+      open.appendChild(el('span', 'chat-session-title-text', session.title || '新对话'));
+      const dateLabel = formatSessionDate(session.updatedAt || session.createdAt);
+      if (dateLabel) open.appendChild(el('span', 'chat-session-date', dateLabel));
       if (session.id === currentId) open.classList.add('active');
       open.addEventListener('click', () => actions.open(session.id));
       row.appendChild(open);

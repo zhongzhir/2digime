@@ -1,0 +1,110 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { promises as fs } from 'node:fs';
+import * as path from 'node:path';
+import * as os from 'node:os';
+import { launchDigitalMeElectron, skipWelcomeAndEnterShell } from '../../runtime/tests/electron-harness';
+import { createRelayServer, FileRelayStore } from '../../relay-service/server';
+import { CommIdentityStore, createTestCommCipher } from '../../subject-comm/identity-store';
+import { createInvite } from '../../subject-comm/invite';
+
+test('B3.3A 正式 Electron 查看邀请、接受、导出、重启、拉黑与解除', { timeout: 240_000 }, async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dm-contact-ui-'));
+  const evidence = path.join(process.cwd(), 'build/evidence/product-foundation-b3-3');
+  await fs.mkdir(evidence, { recursive: true });
+  const { server } = createRelayServer({ store: new FileRelayStore(path.join(root, 'relay')), host: '127.0.0.1', port: 0 });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== 'string');
+  const relayUrl = `http://127.0.0.1:${addr.port}`;
+  const peerStore = new CommIdentityStore(path.join(root, 'peer'), createTestCommCipher());
+  const { profile } = await peerStore.ensureLocalEndpoint({ subjectId: 'synthetic-peer', displayName: '林夏', relayUrl });
+  const invite = JSON.stringify(createInvite(profile, new Date().toISOString()));
+  let harness = await launchDigitalMeElectron({ realProduct: true });
+  try {
+    let page = harness.page;
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await skipWelcomeAndEnterShell(page);
+    await page.locator('#nav-settings').click();
+    await page.waitForFunction(() => (globalThis as any).document.getElementById('ds-identity-name')?.textContent !== '正在读取…');
+    await page.waitForFunction(() => ((globalThis as any).document.querySelector('#ds-identity-avatar-fallback img')?.naturalWidth ?? 0) > 0);
+    await page.screenshot({ path: path.join(evidence, 'account-formal-1280.png') });
+    await page.setViewportSize({ width: 720, height: 820 });
+    await page.screenshot({ path: path.join(evidence, 'account-formal-720.png') });
+    assert.equal(await page.evaluate(() => (globalThis as any).document.documentElement.scrollWidth <= (globalThis as any).innerWidth + 1), true);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    // 配置测试中继是环境准备；邀请决定和管理均使用真实界面。
+    await page.evaluate(async (url) => (globalThis as any).digitalMe.invoke('subject.communicate', { action: 'configureRelay', relayUrl: url }), relayUrl);
+    await page.locator('#nav-settings').click();
+    await page.locator('#contacts-panel > summary').click();
+    await page.locator('#btn-contact-share').waitFor({ state: 'visible' });
+    await page.locator('#btn-contact-add').click();
+    await page.locator('#contact-invite-input').fill('invalid invitation');
+    await page.locator('#contact-invite-form button[type=submit]').click();
+    await page.waitForFunction(() => (globalThis as any).document.getElementById('contacts-notice')?.textContent?.includes('邀请格式不正确'));
+    assert.equal(await page.locator('#contact-invite-form').isVisible(), true);
+    assert.equal(await page.locator('#contacts-list li').count(), 0);
+    await page.locator('#contact-invite-input').fill(invite);
+    await page.locator('#contact-invite-form button[type=submit]').click();
+    await page.locator('#contact-requests li').waitFor();
+    assert.equal(await page.locator('#contacts-list li').count(), 0);
+    await page.locator('#contact-requests summary').click();
+    assert.match(await page.locator('#contact-requests code').innerText(), /^[0-9a-f ]{71}$/);
+    await page.locator('#contact-requests button', { hasText: '接受' }).click();
+    await page.locator('#contacts-list li').waitFor();
+    assert.match(await page.locator('#contacts-list').innerText(), /林夏/);
+    await page.locator('#contact-share').waitFor();
+    assert.equal(await page.locator('#contact-requests li').count(), 0);
+    const reply = JSON.parse(await page.locator('#contact-invite-output').inputValue());
+    assert.equal(reply.kind, 'digitalme.subject_invite.v1');
+    assert.doesNotMatch(JSON.stringify(reply), /PRIVATE KEY|signPrivatePem/);
+    const exportPath = path.join(evidence, 'contacts-export.json');
+    await fs.rm(exportPath, { force: true });
+    await harness.app.evaluate(({ session }, target) => {
+      (globalThis as any).__contactsDownloadState = 'waiting';
+      session.defaultSession.once('will-download', (_event, item) => {
+        item.setSavePath(target);
+        item.once('done', (_event, state) => { (globalThis as any).__contactsDownloadState = state; });
+      });
+    }, exportPath);
+    await page.locator('#btn-contact-export').click();
+    for (let index = 0; index < 150; index++) {
+      if (await harness.app.evaluate(() => (globalThis as any).__contactsDownloadState === 'completed')) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(await harness.app.evaluate(() => (globalThis as any).__contactsDownloadState), 'completed');
+    const exported = JSON.parse(await fs.readFile(exportPath, 'utf8'));
+    assert.equal(exported.contacts[0].subjectId, 'synthetic-peer');
+    assert.doesNotMatch(JSON.stringify(exported), /PRIVATE KEY|signPrivatePem|encPrivatePem/);
+    await page.locator('#btn-contact-share-close').click();
+    await page.screenshot({ path: path.join(evidence, 'contacts-added.png') });
+    const userData = harness.userData;
+    await harness.close();
+    harness = await launchDigitalMeElectron({ realProduct: true, userData });
+    page = harness.page;
+    await skipWelcomeAndEnterShell(page);
+    await page.locator('#nav-settings').click();
+    await page.locator('#contacts-panel > summary').click();
+    await page.locator('#contacts-list li').waitFor();
+    await page.locator('#contacts-list summary').click();
+    await page.locator('#contacts-list button', { hasText: '拉黑' }).click();
+    await page.locator('#contacts-blocked-section').waitFor();
+    assert.equal(await page.locator('#contacts-list li').count(), 0);
+    await page.locator('#contacts-blocked-section > summary').click();
+    await page.locator('#contacts-blocked button').click();
+    await page.locator('#contacts-blocked-section').waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('#contacts-list li').count(), 0);
+    await page.setViewportSize({ width: 720, height: 820 });
+    await page.locator('#btn-contact-add').click();
+    await page.locator('#contact-invite-input').fill(invite);
+    await page.locator('#contact-invite-form button[type=submit]').click();
+    await page.locator('#contact-requests li').waitFor();
+    assert.equal(await page.evaluate(() => (globalThis as any).document.documentElement.scrollWidth <= (globalThis as any).innerWidth + 1), true);
+    await page.screenshot({ path: path.join(evidence, 'contacts-request-720.png') });
+    await page.locator('#contact-requests button', { hasText: '拒绝' }).click();
+    await page.locator('#contact-requests-section').waitFor({ state: 'hidden' });
+  } finally {
+    await harness.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

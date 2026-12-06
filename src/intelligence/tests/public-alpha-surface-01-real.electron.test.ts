@@ -82,7 +82,7 @@ test('Public Alpha 真实 UI Trial A/B/C', { timeout: 2_400_000 }, async (t) => 
     })()`);
     assert.equal(!!(status as { modelReady?: boolean }).modelReady, true, '真实模型未接通');
 
-    assert.equal((await harness.page.locator('#nav-chat').innerText()).trim(), '与兔机米');
+    assert.equal((await harness.page.locator('#nav-chat').innerText()).trim(), '对话');
     assert.equal(await harness.page.locator('#nav-subject').isVisible(), true);
     assert.equal(await harness.page.locator('#nav-settings').isVisible(), true);
     assert.equal(await harness.page.locator('#nav-work').isVisible().catch(() => false), false);
