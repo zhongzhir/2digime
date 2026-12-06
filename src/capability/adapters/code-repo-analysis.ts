@@ -138,6 +138,7 @@ export function createCodeRepoAnalysisAdapter(
             baseUrl: config.baseUrl,
             apiKey,
             model: config.model,
+            ...(config.protocol ? { protocol: config.protocol } : {}),
             messages,
             temperature: config.temperature ?? 0.2,
             maxTokens,

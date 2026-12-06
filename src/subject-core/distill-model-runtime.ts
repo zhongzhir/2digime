@@ -50,6 +50,7 @@ function runtimeFromOpenAiCompatible(input: {
       baseUrl: cfg.baseUrl,
       apiKey,
       model: cfg.model,
+      ...(cfg.protocol ? { protocol: cfg.protocol } : {}),
       ...(cfg.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs ?? cfg.timeoutMs } : {}),
     });
   };

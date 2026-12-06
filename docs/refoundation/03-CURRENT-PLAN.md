@@ -698,6 +698,8 @@ Phase 1 Digital Self、Phase 2 Talk 主链、Phase 3 协作地基仍然有效，
 
 ## 2. 下一开发任务
 
+**Owner 有限覆盖（2026-12-06）：** Owner 直接要求实施并推送 `docs/specs/AI-CONNECTION-SETUP-UX-01.md`，同时完成 Anthropic Messages 适配。该项只修复 AI 连接前置体验，不打开其它产品施工面；本次明确指令覆盖本文件对该项的 push / merge 禁止，但不授权 force push、打包或发布。
+
 **任务名：** PUBLIC-ALPHA-CONTENT-RELEASE-01
 **状态：** `IN_PROGRESS`（2026-09-14；Authority `origin/main` = `dc50eda0924f7def8b144a0f238532329378d07b`）
 **目标：** 为已验收的内容分发最小闭环形成新的 Windows Public Alpha 可下载安装版本；公开 `CONTENT-SUPPLIERS.md`；README 增加供应商入口；验收后更新 GitHub `main`、tag 与 Release。

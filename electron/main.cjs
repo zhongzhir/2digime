@@ -245,6 +245,17 @@ async function bootstrapRuntime() {
     userDataPath: app.getPath("userData"),
     isPackaged: app.isPackaged,
     allowDevRuntimeFile: process.env.DIGITALME_V2_ALLOW_DEV_CREDENTIAL === "1",
+    // 隔离的 Electron UI 测试不依赖宿主机钥匙串；正式产品始终使用 safeStorage。
+    ...(isElectronTestHarness()
+      ? {
+          cipherOverride: require(path.join(
+            appRoot,
+            "dist",
+            "infrastructure",
+            "secret-store",
+          )).createAesGcmCipherAdapter(Buffer.alloc(32, 41)),
+        }
+      : {}),
   });
 
   const userDataPath = app.getPath("userData");
@@ -457,6 +468,7 @@ async function bootstrapRuntime() {
         baseUrl: cfg.baseUrl,
         apiKey,
         model: cfg.model,
+        ...(cfg.protocol ? { protocol: cfg.protocol } : {}),
         temperature: 0.2,
         responseFormat: { type: "json_object" },
         timeoutMs: 180000,
@@ -515,6 +527,7 @@ async function bootstrapRuntime() {
         baseUrl: cfg.baseUrl,
         apiKey,
         model: cfg.model,
+        ...(cfg.protocol ? { protocol: cfg.protocol } : {}),
         temperature: 0.2,
         timeoutMs: typeof timeoutMs === "number" && Number.isFinite(timeoutMs) ? timeoutMs : (cfg.timeoutMs || 600000),
         ...(signal ? { signal } : {}),
@@ -1057,33 +1070,58 @@ function registerIpc() {
   });
 
   ipcMain.handle("shell:saveModelCredential", async (_evt, input) => {
-    if (!saveCredential) throw new Error("本机安全存储不可用，暂时无法保存密钥");
+    const { publicModelConnectionError, publicStatus } = require("./bootstrap-secrets.cjs");
+    if (!saveCredential) {
+      return { ok: false, error: { kind: "storage", message: "本机安全存储不可用，暂时无法保存密钥" } };
+    }
     const apiKey = String((input && input.apiKey) || "").trim();
     const baseUrl = String((input && input.baseUrl) || "").trim();
     const model = String((input && input.model) || "").trim();
     const providerPreset = String((input && input.providerPreset) || "openai-compatible").trim();
-    if (!baseUrl || !model) throw new Error("请填写服务地址与模型名称");
-    if (!apiKey && !(input && input.allowExistingKey)) {
-      throw new Error("请输入 API Key 后再保存");
+    if (!baseUrl || !model) {
+      return { ok: false, error: { kind: "validation", message: "请填写服务地址与模型名称" } };
     }
-    await saveCredential({
-      apiKey,
-      baseUrl,
-      model,
-      providerId: "openai-compatible",
-      providerPreset,
-    });
-    // Personal credential save exits Institution Mode (no mode state machine).
-    const { clearMode } = require("./institution-adapter.cjs");
-    clearMode(app.getPath("userData"));
-    const boot = await rebootstrapAndNotify();
-    return {
-      ok: true,
-      modelReady: boot.modelReady,
-      modelMeta: boot.modelMeta,
-      status: boot.status,
-      institution: boot.institution,
-    };
+    if (!apiKey && !(input && input.allowExistingKey)) {
+      return { ok: false, error: { kind: "validation", field: "apiKey", message: "请输入 API Key 后再连接" } };
+    }
+    try {
+      const saved = await saveCredential({
+        apiKey,
+        baseUrl,
+        model,
+        providerPreset,
+        protocol: input && input.protocol,
+      });
+      // Personal credential save exits Institution Mode (no mode state machine).
+      const { clearMode } = require("./institution-adapter.cjs");
+      clearMode(app.getPath("userData"));
+      const previousStatus = (lastBootInfo && lastBootInfo.status) || {};
+      const status = publicStatus(
+        saved,
+        true,
+        app.isPackaged,
+        null,
+        !!previousStatus.geminiSearchConfigured,
+      );
+      void rebootstrapAndNotify().catch((error) => {
+        console.error("[digitalme] model activation failed:", error && error.message ? error.message : error);
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send(
+            "shell:model-activation-failed",
+            publicModelConnectionError(error),
+          );
+        }
+      });
+      return {
+        ok: true,
+        modelReady: false,
+        activationPending: true,
+        modelMeta: status.modelMeta,
+        status,
+      };
+    } catch (error) {
+      return { ok: false, error: publicModelConnectionError(error) };
+    }
   });
 
   ipcMain.handle("shell:getInstitutionStatus", async () => {
@@ -1205,9 +1243,15 @@ function registerIpc() {
       if (!text) throw new Error("模型未返回有效内容");
       return { ok: true, model: "兔机米提供", previewChars: text.length };
     }
-    if (!testConnection) throw new Error("凭证存储不可用，请确认系统安全存储已启用");
-    const result = await testConnection(input || {});
-    return result;
+    const { publicModelConnectionError } = require("./bootstrap-secrets.cjs");
+    if (!testConnection) {
+      return { ok: false, error: { kind: "storage", message: "凭证存储不可用，请确认系统安全存储已启用" } };
+    }
+    try {
+      return await testConnection(input || {});
+    } catch (error) {
+      return { ok: false, error: publicModelConnectionError(error) };
+    }
   });
 
   ipcMain.handle("shell:deleteModelCredential", async (_evt, input) => {
@@ -2004,6 +2048,9 @@ function registerIpc() {
             baseUrl: model.openaiCompatible.baseUrl,
             apiKey,
             model: model.openaiCompatible.model,
+            ...(model.openaiCompatible.protocol
+              ? { protocol: model.openaiCompatible.protocol }
+              : {}),
             messages: chatMessages,
             temperature:
               chatOpts && typeof chatOpts.temperature === "number"
@@ -2087,6 +2134,9 @@ function registerIpc() {
         baseUrl: model.openaiCompatible.baseUrl,
         apiKey,
         model: model.openaiCompatible.model,
+        ...(model.openaiCompatible.protocol
+          ? { protocol: model.openaiCompatible.protocol }
+          : {}),
         messages,
         temperature: 0.4,
         maxTokens,

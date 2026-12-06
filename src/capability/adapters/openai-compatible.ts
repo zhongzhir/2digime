@@ -11,6 +11,7 @@ import {
   ModelHttpError,
   type ChatCompleteOptions,
   type ChatCompleteResult,
+  type ModelProtocol,
 } from '../../infrastructure/model-http';
 import { providerCredentialKey } from '../../infrastructure/secret-store';
 import { assembleDocumentPrompt } from './prompt-assemble';
@@ -31,6 +32,8 @@ export interface OpenAiCompatibleAdapterConfig {
   baseUrl: string;
   /** 模型标识,如 deepseek-v4-flash */
   model: string;
+  /** 兼容历史命名：能力适配器可承载 OpenAI 或 Anthropic 传输契约。 */
+  protocol?: ModelProtocol;
   displayName?: string;
   temperature?: number;
   maxTokens?: number;
@@ -115,6 +118,7 @@ export function createOpenAiCompatibleAdapter(
           baseUrl: config.baseUrl,
           apiKey,
           model: config.model,
+          ...(config.protocol ? { protocol: config.protocol } : {}),
           messages: assembled.messages,
           ...(config.temperature !== undefined ? { temperature: config.temperature } : {}),
           ...(config.maxTokens !== undefined ? { maxTokens: config.maxTokens } : {}),

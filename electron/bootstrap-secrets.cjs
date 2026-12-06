@@ -16,21 +16,16 @@ const {
   isElectronSafeStorageAvailable,
 } = require("../dist/infrastructure/electron-safe-storage-cipher");
 const { chatComplete } = require("../dist/infrastructure/model-http");
+const {
+  MODEL_CONNECTORS,
+  connectorById,
+  inferConnectorId,
+  normalizeBaseUrl,
+  publicConnectorCatalog,
+  resolveConnector,
+} = require("./model-connectors.cjs");
 
-const DEFAULT_PROVIDER_PRESETS = {
-  deepseek: {
-    providerId: "openai-compatible",
-    label: "DeepSeek",
-    baseUrl: "https://api.deepseek.com/v1",
-    model: "deepseek-v4-flash",
-  },
-  "openai-compatible": {
-    providerId: "openai-compatible",
-    label: "自定义服务",
-    baseUrl: "",
-    model: "",
-  },
-};
+const DEFAULT_PROVIDER_PRESETS = MODEL_CONNECTORS;
 
 function modelConfigPath(userDataPath) {
   return path.join(userDataPath, "model-config.json");
@@ -53,7 +48,8 @@ function writeModelConfig(userDataPath, cfg) {
   const safe = {
     providerPreset: cfg.providerPreset || "openai-compatible",
     providerId: cfg.providerId || "openai-compatible",
-    baseUrl: String(cfg.baseUrl || "").replace(/\/+$/, ""),
+    protocol: cfg.protocol || connectorById(cfg.providerPreset).protocol,
+    baseUrl: normalizeBaseUrl(cfg.baseUrl),
     model: String(cfg.model || "").trim(),
     updatedAt: new Date().toISOString(),
   };
@@ -64,18 +60,19 @@ function writeModelConfig(userDataPath, cfg) {
 function readModelConfig(userDataPath) {
   const parsed = readJsonSafe(modelConfigPath(userDataPath));
   if (!parsed) return null;
+  const providerPreset = parsed.providerPreset || inferConnectorId(parsed.baseUrl, parsed.protocol);
+  const connector = connectorById(providerPreset);
   return {
-    providerPreset: parsed.providerPreset || inferPreset(parsed.baseUrl),
-    providerId: parsed.providerId || "openai-compatible",
-    baseUrl: String(parsed.baseUrl || "").replace(/\/+$/, ""),
+    providerPreset,
+    providerId: parsed.providerId || connector.providerId,
+    protocol: parsed.protocol || connector.protocol,
+    baseUrl: normalizeBaseUrl(parsed.baseUrl),
     model: String(parsed.model || "").trim(),
   };
 }
 
 function inferPreset(baseUrl) {
-  const host = String(baseUrl || "").toLowerCase();
-  if (host.includes("deepseek.com")) return "deepseek";
-  return "openai-compatible";
+  return inferConnectorId(baseUrl, "openai-chat-completions");
 }
 
 function hostOf(baseUrl) {
@@ -93,6 +90,7 @@ function publicStatus(cfg, credentialConfigured, isPackaged, reason, geminiSearc
     geminiSearchConfigured: !!geminiSearchConfigured,
     providerPreset: (cfg && cfg.providerPreset) || "deepseek",
     providerId: (cfg && cfg.providerId) || "openai-compatible",
+    protocol: (cfg && cfg.protocol) || connectorById(cfg && cfg.providerPreset).protocol,
     baseUrl: (cfg && cfg.baseUrl) || DEFAULT_PROVIDER_PRESETS.deepseek.baseUrl,
     model: (cfg && cfg.model) || DEFAULT_PROVIDER_PRESETS.deepseek.model,
     modelMeta: credentialConfigured
@@ -103,6 +101,7 @@ function publicStatus(cfg, credentialConfigured, isPackaged, reason, geminiSearc
         }
       : null,
     reason: reason || null,
+    connectors: publicConnectorCatalog(),
     presets: {
       deepseek: {
         label: DEFAULT_PROVIDER_PRESETS.deepseek.label,
@@ -137,9 +136,12 @@ async function importCredentialOnce(store, userDataPath, importFile) {
     return null;
   }
   const apiKey = String(parsed.apiKey || "").trim();
-  const baseUrl = String(parsed.baseUrl || "").replace(/\/+$/, "");
+  const baseUrl = normalizeBaseUrl(parsed.baseUrl);
   const model = String(parsed.model || "").trim();
-  const providerId = String(parsed.providerId || "openai-compatible").trim() || "openai-compatible";
+  const providerPreset = parsed.providerPreset || inferConnectorId(baseUrl, parsed.protocol);
+  const connector = connectorById(providerPreset);
+  const providerId = String(parsed.providerId || connector.providerId).trim() || connector.providerId;
+  const protocol = parsed.protocol || connector.protocol;
   if (!apiKey || !baseUrl || !model) return null;
 
   await store.put(providerCredentialKey(providerId), apiKey);
@@ -148,42 +150,80 @@ async function importCredentialOnce(store, userDataPath, importFile) {
     await store.put(providerCredentialKey("gemini-search"), geminiApiKey);
   }
   writeModelConfig(userDataPath, {
-    providerPreset: inferPreset(baseUrl),
+    providerPreset,
     providerId,
+    protocol,
     baseUrl,
     model,
   });
   return { providerId, baseUrl, model, source: "credential_import" };
 }
 
-function createCredentialOps(store, userDataPath) {
+function createCredentialOps(store, userDataPath, dependencies = {}) {
+  const complete = dependencies.chatComplete || chatComplete;
+
+  async function probe(input = {}) {
+    const cfg = readModelConfig(userDataPath) || {};
+    const resolved = resolveConnector({
+      providerPreset: input.providerPreset || cfg.providerPreset,
+      protocol: input.protocol || cfg.protocol,
+      baseUrl: input.baseUrl || cfg.baseUrl,
+      model: input.model || cfg.model,
+    });
+    const providerId = String(input.providerId || resolved.providerId).trim() || resolved.providerId;
+    const apiKeyFromInput = String(input.apiKey || "").trim();
+    const apiKey = apiKeyFromInput || (await store.get(providerCredentialKey(providerId)));
+    if (!apiKey) throw new Error("请输入 API Key 后再连接");
+    if (!resolved.baseUrl || !resolved.model) throw new Error("请填写服务地址与模型名称");
+    const result = await complete({
+      baseUrl: resolved.baseUrl,
+      apiKey,
+      model: resolved.model,
+      protocol: resolved.protocol,
+      messages: [{ role: "user", content: "请只回复一个字：好" }],
+      maxTokens: 64,
+      temperature: 0,
+      timeoutMs: 45_000,
+    });
+    const text = String(result.text || "").trim();
+    if (!text) throw new Error("模型未返回有效内容");
+    return {
+      ok: true,
+      ...resolved,
+      providerId,
+      baseUrlHost: hostOf(resolved.baseUrl),
+      previewChars: text.length,
+    };
+  }
+
   return {
     saveCredential: async (input) => {
-      const providerId = input.providerId || "openai-compatible";
-      const baseUrl = String(input.baseUrl || "").replace(/\/+$/, "");
-      const model = String(input.model || "").trim();
-      let apiKey = String(input.apiKey || "").trim();
-      if (!apiKey) {
-        apiKey = String((await store.get(providerCredentialKey(providerId))) || "").trim();
-      }
-      if (!apiKey) {
-        throw new Error("请输入 API Key 后再保存");
-      }
-      if (!baseUrl || !model) {
-        throw new Error("请填写服务地址与模型名称");
-      }
-      await store.put(providerCredentialKey(providerId), apiKey);
+      const candidate = await probe(input);
+      const keyName = providerCredentialKey(candidate.providerId);
+      const apiKey = String(input.apiKey || (await store.get(keyName)) || "").trim();
+      const oldKey = await store.get(keyName);
+      const geminiKeyName = providerCredentialKey("gemini-search");
+      const oldGeminiKey = await store.get(geminiKeyName);
+      const configFile = modelConfigPath(userDataPath);
+      const hadConfigFile = fs.existsSync(configFile);
+      const oldConfigText = hadConfigFile ? fs.readFileSync(configFile, "utf8") : null;
       const geminiApiKey = String(input.geminiApiKey || "").trim();
-      if (geminiApiKey) {
-        await store.put(providerCredentialKey("gemini-search"), geminiApiKey);
+      try {
+        await store.put(keyName, apiKey);
+        if (geminiApiKey) await store.put(geminiKeyName, geminiApiKey);
+        writeModelConfig(userDataPath, candidate);
+      } catch (error) {
+        if (oldKey) await store.put(keyName, oldKey);
+        else await store.delete(keyName);
+        if (geminiApiKey) {
+          if (oldGeminiKey) await store.put(geminiKeyName, oldGeminiKey);
+          else await store.delete(geminiKeyName);
+        }
+        if (oldConfigText !== null) fs.writeFileSync(configFile, oldConfigText, "utf8");
+        else if (fs.existsSync(configFile)) fs.rmSync(configFile);
+        throw error;
       }
-      writeModelConfig(userDataPath, {
-        providerPreset: input.providerPreset || inferPreset(baseUrl),
-        providerId,
-        baseUrl,
-        model,
-      });
-      return { ok: true };
+      return candidate;
     },
     saveGeminiSearchCredential: async (input) => {
       const geminiApiKey = String((input && (input.geminiApiKey || input.apiKey)) || "").trim();
@@ -204,43 +244,7 @@ function createCredentialOps(store, userDataPath) {
       await store.delete(providerCredentialKey(providerId));
       return { ok: true };
     },
-    testConnection: async () => {
-      // 探测必须读已保存配置，与 Talk 同一事实源。未保存的表单值不能冒充已连接。
-      const cfg = readModelConfig(userDataPath) || {};
-      const providerId = String(cfg.providerId || "openai-compatible").trim() || "openai-compatible";
-      const baseUrl = String(cfg.baseUrl || "")
-        .trim()
-        .replace(/\/+$/, "");
-      const model = String(cfg.model || "").trim();
-      const apiKey = await store.get(providerCredentialKey(providerId));
-      if (!apiKey || !baseUrl || !model) {
-        throw new Error("请先填写并保存完整的模型连接信息");
-      }
-      const result = await chatComplete({
-        baseUrl,
-        apiKey,
-        model,
-        messages: [
-          {
-            role: "user",
-            content: "请只回复一个字：好",
-          },
-        ],
-        maxTokens: 64,
-        temperature: 0,
-        timeoutMs: 45_000,
-      });
-      const text = String(result.text || "").trim();
-      if (!text) {
-        throw new Error("模型未返回有效内容");
-      }
-      return {
-        ok: true,
-        model,
-        baseUrlHost: hostOf(baseUrl),
-        previewChars: text.length,
-      };
-    },
+    testConnection: async (input = {}) => probe(input),
   };
 }
 
@@ -250,14 +254,16 @@ function createCredentialOps(store, userDataPath) {
  *   userDataPath: string,
  *   isPackaged: boolean,
  *   allowDevRuntimeFile?: boolean,
+ *   cipherOverride?: import('../dist/infrastructure/secret-store').CipherAdapter,
  * }} opts
  */
 async function resolveModelConfig(opts) {
   const { safeStorage, userDataPath, isPackaged } = opts;
-  if (!isElectronSafeStorageAvailable(safeStorage)) {
+  if (!opts.cipherOverride && !isElectronSafeStorageAvailable(safeStorage)) {
     const cfg = readModelConfig(userDataPath) || {
       providerPreset: "deepseek",
       providerId: "openai-compatible",
+      protocol: DEFAULT_PROVIDER_PRESETS.deepseek.protocol,
       baseUrl: DEFAULT_PROVIDER_PRESETS.deepseek.baseUrl,
       model: DEFAULT_PROVIDER_PRESETS.deepseek.model,
     };
@@ -271,7 +277,7 @@ async function resolveModelConfig(opts) {
   }
 
   fs.mkdirSync(userDataPath, { recursive: true });
-  const cipher = createElectronSafeStorageCipherAdapter(safeStorage);
+  const cipher = opts.cipherOverride || createElectronSafeStorageCipherAdapter(safeStorage);
   const store = new FileSecretStore({
     filePath: secretsPath(userDataPath),
     cipher,
@@ -302,6 +308,7 @@ async function resolveModelConfig(opts) {
     cfg = {
       providerPreset: "deepseek",
       providerId: "openai-compatible",
+      protocol: DEFAULT_PROVIDER_PRESETS.deepseek.protocol,
       baseUrl: DEFAULT_PROVIDER_PRESETS.deepseek.baseUrl,
       model: DEFAULT_PROVIDER_PRESETS.deepseek.model,
     };
@@ -340,6 +347,7 @@ async function resolveModelConfig(opts) {
       baseUrl: cfg.baseUrl,
       model: cfg.model,
       providerId: cfg.providerId,
+      protocol: cfg.protocol,
       displayName: "对话模型",
       timeoutMs: 600_000,
     },
@@ -368,11 +376,57 @@ async function resolveDevModelConfig(opts) {
   });
 }
 
+function publicModelConnectionError(error) {
+  const kind = error && typeof error.kind === "string" ? error.kind : "unknown";
+  const status = error && Number.isFinite(error.status) ? error.status : undefined;
+  let message = "连接失败，请检查设置后重试";
+  let field = null;
+  if (kind === "unauthorized") {
+    message = "API Key 无效或无权使用该服务";
+    field = "apiKey";
+  } else if (kind === "rate_limited") {
+    message = "请求过于频繁或账户额度不足，请稍后重试";
+  } else if (kind === "timeout") {
+    message = "连接超时，请检查网络和服务地址";
+    field = "baseUrl";
+  } else if (kind === "network") {
+    message = "无法访问服务，请检查网络和服务地址";
+    field = "baseUrl";
+  } else if (kind === "server_error") {
+    message = "模型服务暂时不可用，请稍后重试";
+  } else if (kind === "bad_request" && (status === 404 || status === 405)) {
+    message = "协议与服务地址不匹配，请检查所选服务类型和地址";
+    field = "baseUrl";
+  } else if (kind === "bad_request") {
+    message = "模型名称、协议或账户权限不匹配";
+    field = "model";
+  } else if (kind === "bad_response") {
+    message = "服务已响应，但返回格式与所选协议不匹配";
+    field = "baseUrl";
+  } else if (error && typeof error.message === "string") {
+    if (/API Key|密钥/i.test(error.message)) {
+      message = "请输入有效的 API Key";
+      field = "apiKey";
+    } else if (/服务地址|模型名称/.test(error.message)) {
+      message = error.message;
+    }
+  }
+  return {
+    kind,
+    ...(status !== undefined ? { status } : {}),
+    message,
+    ...(field ? { field } : {}),
+  };
+}
+
 module.exports = {
   resolveModelConfig,
   resolveDevModelConfig,
   writeModelConfig,
   readModelConfig,
+  createCredentialOps,
+  publicStatus,
+  publicModelConnectionError,
   secretsPath,
   modelConfigPath,
   DEFAULT_PROVIDER_PRESETS,
