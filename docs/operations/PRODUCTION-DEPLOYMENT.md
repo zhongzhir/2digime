@@ -2,9 +2,9 @@
 
 ## 结论
 
-2026-12-07 发现生产配置漂移：`2digime.com` 的 A 记录已经指向 `60.205.12.140`，但 GitHub production environment 的 `PROD_SSH_HOST` 仍为 `47.94.210.18`。发布工作流会成功把文件同步到旧主机，但公网域名仍返回旧页面；只检查 HTTP 200 会形成假成功。必须先在新主机独立核验 Nginx root、部署用户、权限和 host key，再更新环境变量与密钥。不得因 DNS 地址看起来明确就直接复用旧主机凭据。
+2026-12-07 当前正式站服务器为 `60.205.12.140`，Nginx root 为 `/var/www/2digime.com`。GitHub production 使用专用无密码用户 `deploy2digime`，通过固定 ED25519 主机密钥和既有发布公钥连接；该用户只在官网目录上获得读写执行 ACL 与默认 ACL，目录所有者仍为 `www-data`。正式发布采用 GitHub Actions 通过受限 SSH 身份同步该目录，GitHub Pages 仅保留为灾备预览。
 
-下述 `47.94.210.18` 结构是 2026-09-27 已验收基线，不再表示 2026-12-07 的当前生产事实。该地址属于阿里云轻量应用服务器 `92fd4c0d20d44bf4b2616eacf1b3ef1e`（宝塔Linux面板-rmtg），与 allmeme.online 同机。2digime 使用独立 Nginx vhost 和独立目录；正式发布采用 GitHub Actions 通过受限 SSH 身份只同步该目录，GitHub Pages 仅保留为灾备预览。
+历史 `47.94.210.18` 与 `/www/wwwroot/2digime.com` 是 2026-09-27 基线，不再是生产目标。2026-12-07 迁移后曾因 GitHub environment 仍指向旧主机形成一次假成功；工作流现要求公网下载页与本次 `main` 文件完全一致，不能只凭 HTTP 200 判定部署完成。
 
 ## GitHub production environment
 
@@ -18,10 +18,10 @@ Production environment variables：
 
 Variables：
 
-- PROD_SSH_HOST：47.94.210.18
+- PROD_SSH_HOST：60.205.12.140
 - PROD_SSH_PORT：22
-- PROD_SSH_USER：专用部署用户，不使用日常管理员账号
-- PROD_SITE_PATH：`/www/wwwroot/2digime.com`
+- PROD_SSH_USER：`deploy2digime`，专用部署用户，不使用日常管理员账号
+- PROD_SITE_PATH：`/var/www/2digime.com`
 
 Secrets：
 
@@ -32,13 +32,13 @@ Secrets：
 
 ## 服务端条件
 
-- 部署目标被硬限制为 `/www/wwwroot/2digime.com`；任何其他路径都会被工作流拒绝。
+- 部署目标被硬限制为 `/var/www/2digime.com`；任何其他路径都会被工作流拒绝。
 - 服务器需要 tar、rsync。
-- 不修改 `/var/www/allmeme`、allmeme 的 Nginx vhost、进程或证书。
+- 不修改其它站点的目录、Nginx vhost、进程或证书。
 - Nginx 应同时接收 2digime.com 与 www.2digime.com，建议将 www 301 跳转到 https://2digime.com$request_uri。
 - 正式 canonical、Open Graph、RSS 与 sitemap 统一使用 https://2digime.com。
 
-2026-09-27 现场核验：Nginx root 为 `/www/wwwroot/2digime.com`，配置语法通过，tar/rsync/realpath 均已安装；系统盘使用率 95%，主要占用来自与官网无关的 `/root/fisco-bcos/nodes`。官网发布包很小，但磁盘清理须作为独立运维任务处理，不得在官网发布流程中自动删除其他业务数据。
+2026-12-07 现场核验：Nginx root 为 `/var/www/2digime.com`；tar、rsync、realpath 均已安装；`deploy2digime` 写入测试通过。为最小化权限，仅额外安装 `acl` 并对官网目录设置用户 ACL，没有修改 Nginx、DNS、证书或其它站点。
 
 ## 发布链
 
