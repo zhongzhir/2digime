@@ -276,6 +276,7 @@ export async function proposeDiscoveryIntents(input: {
     '只输出 JSON：{"intents":[{"topic":"","contentTypes":[],"purpose":"","freshness":"current|classic|unspecified","explorationMode":"core|adjacent|explore","searchQuery":""}]}。',
     '2 到 3 条。尽量包含一个核心方向、一个相邻方向、一个探索方向。不要写成固定栏目表。',
     'contentTypes 只允许 article / video / image / audio。在质量允许时，这一批可以包含不同媒介；不要默认三条都只搜文章，也不要写成固定比例。',
+    '默认发现不是工作或学习专页。学习、知识、影视、音乐、游戏、旅行、兴趣与轻松消遣都可以成为合格内容；根据本人证据、明确偏好和当下可用内容自然取舍，不要因为资料里有项目和职业信息就把整批都变成工作内容。',
     'searchQuery 是发给公开搜索或开放媒体现货目录的最短必要主题词。只写公开主题，不要写成对某个人的描述。优先指向具体作品、节目、攻略或课程，而不是盘点文。video 指向可看的具体视频，image 指向具体图片作品，audio 指向可听的节目，article 指向可读正文。不要指定必须去哪个网站，不要搜十大盘点。',
     '用户这次主动提出的调整优先于历史偏好和近期打开。那是本次要求，不是长期「不喜欢某类内容」。调整已经指向具体内容时，searchQuery 必须能检索到那些对象本身，不要只搜新闻或评论。',
     '不要包含姓名、住址、账号、密钥。不要把完整数字之我、事实列表或偏好向量写进 searchQuery。',
@@ -1054,8 +1055,7 @@ export async function ensurePersonalFeed(input: {
         )
       : [];
     mark('DIRECTORY_READ', localFromDirectory.length || input.items.filter((item) => isConsumableItem(item, now)).length);
-    let localCards = [...localFromCache, ...localFromDirectory].slice(0, MAX_FEED);
-    let catalogFilled = false;
+    const localCards = [...localFromCache, ...localFromDirectory].slice(0, MAX_FEED);
     if (!localCards.length && cachedCards.length && !personalCacheFresh) {
       const olderCards = applyExplicitFeedback(cachedCards, prefs).slice(0, MAX_FEED);
       const fetchingUpdates = canReplenishSupply({ ...input, networking });
@@ -1081,17 +1081,8 @@ export async function ensurePersonalFeed(input: {
         'CACHED_FEED',
       );
     }
-    if (!localCards.length && canFetchOpenCatalog({ ...input, networking })) {
-      mark('CATALOG_START');
-      const feedsFilled = await ingestCatalogFeeds({ ...input, networking, now });
-      const mediaFilled = await ingestOpenCatalogMedia({ ...input, networking, now });
-      catalogFilled = feedsFilled || mediaFilled;
-      const reloaded = input.reloadItems
-        ? candidatesForDefault(await input.reloadItems(), now).filter((item) => !blocked(item, prefs))
-        : candidatesForDefault(input.items, now).filter((item) => !blocked(item, prefs));
-      localCards = directoryCards(presentableFeedCandidates(reloaded, MAX_FEED, 2), prefs, MAX_FEED, now);
-      mark('DIRECTORY_READ', localCards.length);
-    }
+    // 首屏只读本地缓存和本机目录。公开目录与搜索统一交给后续 replenish，
+    // 避免“打开发现”被多个网络请求阻塞；没有本地卡片时也先返回可取消的补充态。
     const fresh =
       (localFromCache.length >= MIN_FEED ? cacheFresh(cache.personal, nowMs) : localCards.length >= MIN_FEED) &&
       hasRecentlyPublishedCard(localCards, nowMs);
@@ -1114,12 +1105,12 @@ export async function ensurePersonalFeed(input: {
           cards: localCards,
           preferences: input.preferences,
           notice: '',
-          reasonCode: localFromCache.length ? 'CACHED_FEED' : catalogFilled ? 'REPLENISHED' : 'LOCAL_DIRECTORY',
+          reasonCode: localFromCache.length ? 'CACHED_FEED' : 'LOCAL_DIRECTORY',
           feedMode: 'personal',
           networking,
           replenishing,
         }),
-        localFromCache.length ? 'CACHED_FEED' : catalogFilled ? 'REPLENISHED' : 'LOCAL_DIRECTORY',
+        localFromCache.length ? 'CACHED_FEED' : 'LOCAL_DIRECTORY',
       );
     }
     if (replenishing) {
@@ -1206,7 +1197,9 @@ export async function ensurePersonalFeed(input: {
 
   if (input.mode === 'replenish' && input.supplyPhase === 'catalog') {
     mark('CATALOG_START');
-    if (await ingestCatalogFeeds({ ...input, networking, now })) replenished = true;
+    const feedsFilled = await ingestCatalogFeeds({ ...input, networking, now });
+    const mediaFilled = await ingestOpenCatalogMedia({ ...input, networking, now });
+    if (feedsFilled || mediaFilled) replenished = true;
     if (input.reloadItems) {
       items = candidatesForDefault(await input.reloadItems(), now).filter((item) => !blocked(item, prefs));
     }
@@ -1220,6 +1213,22 @@ export async function ensurePersonalFeed(input: {
       MAX_FEED,
       now,
     );
+    // Catalog supply is provisional, but it is already the page the owner can
+    // see. Keep lastView aligned with that visible projection immediately.
+    // Otherwise a later page deadline calls cancel -> reuse and replays the
+    // older cached lastView, making fresh content visibly jump backwards.
+    if (cards.length) {
+      const snapshot: FeedSnapshot = {
+        itemIds: cards.map((card) => card.itemId),
+        generatedAt: now,
+        mode: 'personal',
+      };
+      await persistCache({
+        ...cache,
+        lastView: snapshot,
+        rankedIds: [...new Set([...snapshot.itemIds, ...(cache.rankedIds || [])])],
+      });
+    }
     mark('FIRST_CARD_VISIBLE', cards.length);
     return finish(
       viewOf({

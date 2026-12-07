@@ -97,12 +97,9 @@ test('B1：长对话内容态、真实 UI 发送、新建与切换在桌面和�
     assert.equal(await page.locator('.chat-turn-user').count(), prompts.length);
     assert.equal(await page.locator('.chat-turn-assistant').count(), prompts.length);
     assert.ok(await page.locator('.chat-date-divider').count() >= 1);
-    assert.equal(await page.locator('.talk-avatar-user').count(), prompts.length);
-    assert.equal(await page.locator('.talk-avatar-assistant').count(), prompts.length);
-    assert.equal(
-      await page.locator('.talk-avatar-assistant').first().evaluate((node) => node.complete && node.naturalWidth > 0),
-      true,
-    );
+    assert.equal(await page.locator('.talk-avatar').count(), 0, '对话不应再用头像图标占据正文空间');
+    assert.deepEqual(await page.locator('.chat-turn-user .talk-role').allTextContents(), Array(prompts.length).fill('我'));
+    assert.deepEqual(await page.locator('.chat-turn-assistant .talk-role').allTextContents(), Array(prompts.length).fill('兔机米'));
     await page.locator('.chat-turn-user').last().scrollIntoViewIfNeeded();
 
     const desktop = await layoutSnapshot(page);

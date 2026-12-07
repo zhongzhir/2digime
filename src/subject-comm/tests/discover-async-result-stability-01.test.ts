@@ -14,6 +14,7 @@ import {
   isBrokenImageRepresentation,
   mergeIntentViews,
   mergeSeekCardSets,
+  settlePersonalReplenishView,
   shouldApplyDiscoverView,
 } from '../discover-search-generation';
 import type { ChatCompleteFn } from '../../subject-core/structured-distill';
@@ -80,6 +81,7 @@ function card(partial: {
   objectFidelity?: DiscoverCard['objectFidelity'];
   consumption?: string | undefined;
   durationSeconds?: number | undefined;
+  publishedAt?: string | undefined;
 }): DiscoverCard {
   const next: DiscoverCard = {
     itemId: partial.itemId,
@@ -95,6 +97,7 @@ function card(partial: {
   if (partial.objectFidelity) next.objectFidelity = partial.objectFidelity;
   if (partial.consumption) next.consumption = partial.consumption;
   if (partial.durationSeconds != null) next.durationSeconds = partial.durationSeconds;
+  if (partial.publishedAt) next.publishedAt = partial.publishedAt;
   return next;
 }
 
@@ -397,6 +400,68 @@ test('an in-flight empty notice is replaced once later cards arrive', () => {
   const merged = mergeIntentViews(current, incoming);
   assert.equal(merged.cards.length, 1);
   assert.equal(merged.notice, '');
+});
+
+test('personal replenish terminal fallback cannot replace a newer visible batch with old cache', () => {
+  const provisional: DiscoverView = {
+    headline: '发现',
+    lead: '',
+    cards: [
+      card({
+        itemId: 'ni_dec_6',
+        title: '12 月 6 日的新内容',
+        url: 'https://example.org/dec-6',
+        contentType: 'article',
+        publishedAt: '2026-12-06T02:00:00.000Z',
+      }),
+    ],
+    relatedCards: [],
+    preferences: [],
+    notice: '',
+    reasonCode: 'REPLENISHED',
+    feedMode: 'personal',
+    searchGenerationId: 'sg_personal',
+    replenishing: true,
+  };
+  const terminal: DiscoverView = {
+    ...provisional,
+    cards: [
+      card({
+        itemId: 'ni_dec_1',
+        title: '12 月 1 日的缓存内容',
+        url: 'https://example.org/dec-1',
+        contentType: 'article',
+        publishedAt: '2026-12-01T02:00:00.000Z',
+      }),
+    ],
+    reasonCode: 'CACHED_FEED',
+    replenishing: false,
+  };
+  const settled = settlePersonalReplenishView(provisional, terminal);
+  assert.equal(settled.cards[0]?.itemId, 'ni_dec_6');
+  assert.equal(settled.cards.some((row) => row.itemId === 'ni_dec_1'), false);
+  assert.equal(settled.replenishing, false);
+  assert.equal(settled.reasonCode, 'REPLENISHED');
+});
+
+test('personal replenish accepts a terminal batch that is at least as fresh', () => {
+  const provisional = {
+    headline: '发现',
+    lead: '',
+    cards: [card({ itemId: 'ni_dec_5', title: '先到结果', publishedAt: '2026-12-05T02:00:00.000Z' })],
+    relatedCards: [],
+    preferences: [],
+    notice: '',
+    feedMode: 'personal' as const,
+    searchGenerationId: 'sg_personal',
+    replenishing: true,
+  };
+  const terminal = {
+    ...provisional,
+    cards: [card({ itemId: 'ni_dec_6', title: '最终结果', publishedAt: '2026-12-06T02:00:00.000Z' })],
+    replenishing: false,
+  };
+  assert.equal(settlePersonalReplenishView(provisional, terminal).cards[0]?.itemId, 'ni_dec_6');
 });
 
 test('renderer keeps generation gate, skipRefresh, audio duration guard', async () => {

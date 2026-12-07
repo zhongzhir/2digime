@@ -118,10 +118,32 @@ test('UI empty copy is projected from notice, not a hardcoded Settings lie', asy
   assert.match(js, /emptyText.textContent/);
   assert.equal(js.includes('view.reasonCode'), false);
   assert.equal(js.includes('view.seekTrace'), false);
-  assert.match(js, /btn-discover-personal/);
   assert.match(js, /feedTitle/);
   assert.match(html, /id="content-discover-feed-title"/);
-  assert.match(js, /action: 'refresh'/);
+  assert.doesNotMatch(html, /id="content-discover-title"/);
+  assert.doesNotMatch(html, /看文章、图片、音频和视频/);
+  assert.match(html, /placeholder="想看什么？问兔机米或搜一搜"/);
+  assert.match(js, /content-discover-open/);
+  assert.match(js, /window\.open\(card\.url, '_blank', 'noopener,noreferrer'\)/);
+  assert.doesNotMatch(js, /consumeLabel\(card\) \+ ' · 浏览器'/);
+  assert.doesNotMatch(js, /打开原页/);
+  assert.match(js, /打开原文/);
+  assert.match(html, /class="discover-settings"/);
+  assert.doesNotMatch(html, /class="discover-toolbar"/);
+  assert.match(html, /id="btn-discover-refresh">换一批</);
+  assert.doesNotMatch(html, />推荐内容</);
+  assert.match(html, />推荐偏好</);
+  assert.match(html, />你的内容</);
+  assert.match(html, />近期影响</);
+  assert.ok(
+    html.indexOf('id="btn-discover-refresh"') < html.indexOf('class="discover-settings"'),
+    '换一批应直接位于搜索行，不藏进设置',
+  );
+  assert.ok(
+    html.indexOf('id="content-discover-status"') > html.indexOf('</details>'),
+    '运行状态应位于设置之外',
+  );
+  assert.match(js, /action: 'more'/);
   assert.match(js, /action: 'replenish'/);
   assert.ok(
     js.includes("String(lastView.searchGenerationId || '') === String(view.searchGenerationId || '')"),

@@ -6,11 +6,13 @@
  * renderView 里的 savedScroll 作用域错误（ReferenceError）因此一直没被发现。
  * 这里在真实 Electron 页面里：
  *  1. 监听 pageerror，任何未捕获异常都让测试失败；
- *  2. 用合成卡片真实渲染（含音频、视频、文章），检查多列网格和卡片内播放器的展开/收起；
+ *  2. 用合成卡片真实渲染（含音频、视频、文章），检查单一阅读流和卡片内播放器的展开/收起；
  *  3. 跑页面自己的 refresh() 与搜索框提交，要求都落到真实终态（状态条与取消键消失）。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { promises as fs } from 'node:fs';
+import * as path from 'node:path';
 import { launchDigitalMeElectron, skipWelcomeAndEnterShell } from '../../runtime/tests/electron-harness';
 
 const CARDS = [
@@ -18,16 +20,30 @@ const CARDS = [
   { itemId: 'c2', title: '一档播客', url: 'https://example.invalid/p', source: 'example.invalid', contentType: 'audio', mediaUrl: 'https://example.invalid/ep.mp3', mimeType: 'audio/mpeg', text: '摘要二' },
   { itemId: 'c3', title: '一个视频', url: 'https://example.invalid/v', source: 'example.invalid', contentType: 'video', mediaUrl: 'https://example.invalid/v.mp4', mimeType: 'video/mp4', text: '摘要三' },
   { itemId: 'c4', title: '只有节目页', url: 'https://example.invalid/show', source: 'example.invalid', contentType: 'video', text: '摘要四：没有媒体直链也是有效推荐' },
-  { itemId: 'c5', title: '最新的一篇文章', url: 'https://example.invalid/b', source: 'example.invalid', contentType: 'article', text: '摘要五', publishedAt: '2026-11-20T08:00:00.000Z' },
+  { itemId: 'c5', title: '最新的一篇文章', url: 'https://example.invalid/b', source: 'example.invalid', contentType: 'article', text: '摘要五 {"entityMap":{},"blocks":[{"text":"编辑器尾料"}]}', publishedAt: '2026-11-20T08:00:00.000Z' },
   { itemId: 'c6', title: '再一篇文章', url: 'https://example.invalid/c', source: 'example.invalid', contentType: 'article', text: '摘要六' },
+  { itemId: 'c7', title: '有真实图片的图文推荐', url: 'https://example.invalid/image', source: 'example.invalid', contentType: 'image', thumbnailUrl: 'https://example.invalid/cover.png', text: '图片与文字共同构成首条推荐。', publishedAt: '2026-11-18T08:00:00.000Z' },
 ];
 
-test('发现页：真实渲染、等高卡片、卡片内播放，且页面链路不抛未捕获异常', { timeout: 300_000 }, async () => {
+test('发现页：真实渲染、编辑式阅读流、卡片内播放，且页面链路不抛未捕获异常', { timeout: 300_000 }, async () => {
   const harness = await launchDigitalMeElectron({ extraEnv: { DIGITALME_V2_TALK_STUB: '1' } });
   const { page } = harness;
   const pageErrors: string[] = [];
   page.on('pageerror', (err) => pageErrors.push(String(err && err.message ? err.message : err)));
   try {
+    let coverBody = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAFElEQVR42mNkYGD4z8DAwMDEAAUADikBAklXiWQAAAAASUVORK5CYII=', 'base64');
+    let coverType = 'image/png';
+    try {
+      coverBody = await fs.readFile(path.join(process.env.WINDIR || 'C:\\Windows', 'Web', 'Wallpaper', 'Windows', 'img0.jpg'));
+      coverType = 'image/jpeg';
+    } catch {
+      /* 非 Windows 测试环境继续使用最小有效图片。 */
+    }
+    await page.route('https://example.invalid/cover.png', (route) => route.fulfill({
+      status: 200,
+      contentType: coverType,
+      body: coverBody,
+    }));
     const settled = async (label: string) => {
       const deadline = Date.now() + 120_000;
       while (Date.now() < deadline) {
@@ -54,7 +70,47 @@ test('发现页：真实渲染、等高卡片、卡片内播放，且页面链�
     const list = page.locator('#content-discover-list > li');
     await list.first().waitFor({ timeout: 10_000 });
     assert.equal(await list.count(), CARDS.length);
-    assert.match(await list.first().innerText(), /最新的一篇文章/, '个人推荐中有可信日期的内容应按最新优先展示');
+    assert.match(await list.first().innerText(), /有真实图片的图文推荐/, '已有真实图片时首条应优先成为图文推荐');
+    assert.equal(await list.first().locator('.content-discover-cover').count(), 1, '首条图文推荐应显示真实图片');
+    assert.match(await list.nth(1).innerText(), /最新的一篇文章/, '其余个人推荐仍应按可信日期从新到旧展示');
+    assert.doesNotMatch(await list.nth(1).innerText(), /entityMap|编辑器尾料/, '摘要不应显示来源编辑器的结构化尾料');
+    await page.waitForFunction(
+      "Boolean(document.querySelector('#content-discover-list img') && document.querySelector('#content-discover-list img').complete && document.querySelector('#content-discover-list img').naturalWidth)",
+      undefined,
+      { timeout: 10_000 },
+    );
+    await page.screenshot({
+      path: path.join(process.cwd(), 'docs/design/discover-0.4.0-settings-closed.png'),
+      fullPage: false,
+    });
+
+    assert.equal(await page.locator('.discover-toolbar').count(), 0, '顶部不再显示独立工具条');
+    assert.equal(await page.locator('#btn-discover-refresh').isVisible(), true, '换一批必须在内容现场直接可见');
+    assert.equal(await page.locator('#btn-discover-refresh').innerText(), '换一批');
+    await page.locator('.discover-settings > summary').click();
+    assert.equal(await page.locator('.discover-settings-menu #btn-discover-refresh').count(), 0, '设置不重复放置临时换内容动作');
+    assert.equal(await page.locator('.discover-settings-menu').getByText('推荐偏好', { exact: true }).isVisible(), true);
+    assert.equal(await page.locator('.discover-settings-menu').getByText('你的内容', { exact: true }).isVisible(), true);
+    assert.equal(await page.locator('.discover-settings-menu').getByText('来源', { exact: true }).isVisible(), true);
+    assert.equal(await page.locator('.discover-settings-menu').getByText('近期影响', { exact: true }).isVisible(), true);
+    assert.equal(await page.locator('button[data-discover-section="later"]').isVisible(), true, '设置中可以找到稍后看');
+    assert.equal(await page.locator('.discover-settings-menu #content-discover-status').count(), 0, '运行状态不应混进长期设置');
+    await page.screenshot({
+      path: path.join(process.cwd(), 'docs/design/discover-0.4.0-settings-open.png'),
+      fullPage: false,
+    });
+    await page.setViewportSize({ width: 560, height: 900 });
+    const narrowSettingsBox = await page.locator('.discover-settings-menu').boundingBox();
+    assert.ok(narrowSettingsBox && narrowSettingsBox.x >= 0 && narrowSettingsBox.x + narrowSettingsBox.width <= 560, '窄屏设置不能横向溢出');
+    assert.ok(narrowSettingsBox && narrowSettingsBox.y >= 0 && narrowSettingsBox.y + narrowSettingsBox.height <= 900, '窄屏设置不能纵向溢出');
+    assert.equal(await page.locator('#btn-discover-settings-close').isVisible(), true, '窄屏设置必须有明确关闭入口');
+    await page.screenshot({
+      path: path.join(process.cwd(), 'docs/design/discover-0.4.0-settings-open-narrow.png'),
+      fullPage: false,
+    });
+    await page.locator('#btn-discover-settings-close').click();
+    assert.equal(await page.locator('.discover-settings').getAttribute('open'), null);
+    await page.setViewportSize({ width: 1280, height: 900 });
 
     // 2) 标签区分：可在这里播放 / 去原站
     const texts = await page.locator('#content-discover-list').innerText();
@@ -63,12 +119,42 @@ test('发现页：真实渲染、等高卡片、卡片内播放，且页面链�
     assert.match(texts, /视频 · 去原站/);
     assert.match(texts, /没有媒体直链也是有效推荐/, '没有直链的节目页仍然是一张有效卡片');
     assert.match(texts, /较早内容/, '超过 30 天的内容必须明确标为较早内容');
+    const imageCard = page.locator('#content-discover-list > li', { hasText: '有真实图片的图文推荐' });
+    assert.equal(await imageCard.locator('button', { hasText: /^打开原文$/ }).isVisible(), true, '图文卡片统一使用“打开原文”');
+    assert.doesNotMatch(await imageCard.innerText(), /打开原页/);
     const pageOnlyCard = page.locator('#content-discover-list > li', { hasText: '只有节目页' });
-    assert.equal(await pageOnlyCard.locator('button', { hasText: '去原站观看' }).isVisible(), false, '次要操作默认隐藏');
+    assert.equal(await pageOnlyCard.locator('button').filter({ hasText: /^去原站观看$/ }).isVisible(), true, '打开原站应是明确可见的主动作');
+    assert.equal((await pageOnlyCard.innerText()).includes('浏览器'), false, '用户侧不显示浏览器工程文案');
     await pageOnlyCard.locator('summary[aria-label="更多操作"]').click();
-    assert.equal(await pageOnlyCard.locator('button', { hasText: '去原站观看' }).isVisible(), true);
+    assert.equal(await pageOnlyCard.locator('button', { hasText: '稍后看' }).isVisible(), true);
 
-    // 3) 宽屏多列，无重叠；窄屏单列
+    // 搜索失败不能清空已有推荐；恢复动作应直接出现在失败现场。
+    await page.evaluate(`(() => {
+      window.ContentDiscoverPage.renderView({
+        headline: '发现', feedMode: 'intent', searchQuery: '失败测试', searchGenerationId: 'sg_failure_test',
+        cards: [], preferences: [], notice: '推荐主链调用失败；未退回旧候选链。',
+        responseText: '这次搜索没有在可用时间内完成。'
+      });
+    })()`);
+    assert.equal(await page.locator('#content-discover-list > li').count(), CARDS.length, '失败后应保留原推荐而不是空白页');
+    const recoveryState = await page.evaluate(`(() => {
+      return ['content-discover-recovery', 'btn-discover-retry', 'btn-discover-personal'].map((id) => {
+        const node = document.getElementById(id);
+        const rect = node.getBoundingClientRect();
+        return { id, hidden: node.hidden, display: getComputedStyle(node).display, visibility: getComputedStyle(node).visibility, width: rect.width, height: rect.height, x: rect.x, y: rect.y };
+      });
+    })()`);
+    assert.equal(await page.locator('#content-discover-recovery').isVisible(), true, JSON.stringify(recoveryState));
+    assert.equal(await page.locator('#btn-discover-retry').isVisible(), true, JSON.stringify(recoveryState));
+    assert.equal(await page.locator('#btn-discover-personal').isVisible(), true, JSON.stringify(recoveryState));
+    assert.doesNotMatch(await page.locator('#content-discover-notice').innerText(), /主链|候选链|RSS/);
+    await page.screenshot({
+      path: path.join(process.cwd(), 'docs/design/discover-0.4.0-search-recovery.png'),
+      fullPage: false,
+    });
+    await page.evaluate(`window.ContentDiscoverPage.renderView(${JSON.stringify({ headline: '发现', lead: '', cards: CARDS, preferences: [], notice: '', feedMode: 'default' })})`);
+
+    // 3) 宽屏和窄屏都保持单一阅读流；真实有封面的首条由 CSS 进入封面 + 正文布局
     const layout = async () =>
       (await page.evaluate(`(() => {
         const items = Array.from(document.querySelectorAll('#content-discover-list > li')).map((n) => n.getBoundingClientRect());
@@ -82,45 +168,28 @@ test('发现页：真实渲染、等高卡片、卡片内播放，且页面链�
       })()`)) as { columns: number; overlaps: number };
     await page.waitForTimeout(500);
     const wide = await layout();
-    assert.ok(wide.columns >= 2, `宽屏应为多列，实际 ${wide.columns}`);
+    assert.equal(wide.columns, 1, '宽屏也应保持一条连续阅读流');
     assert.equal(wide.overlaps, 0);
-    const rowAlignment = (await page.evaluate(`(() => {
-      const cards = Array.from(document.querySelectorAll('#content-discover-list > li'));
-      const rows = new Map();
-      for (const card of cards) {
-        const rect = card.getBoundingClientRect();
-        const key = Math.round(rect.top / 4) * 4;
-        const action = card.querySelector('.content-discover-actions');
-        const values = rows.get(key) || [];
-        values.push({ height: rect.height, actionBottom: action ? action.getBoundingClientRect().bottom : 0 });
-        rows.set(key, values);
-      }
-      return Array.from(rows.values()).filter((row) => row.length > 1).map((row) => ({
-        heightSpread: Math.max(...row.map((item) => item.height)) - Math.min(...row.map((item) => item.height)),
-        actionBottomSpread: Math.max(...row.map((item) => item.actionBottom)) - Math.min(...row.map((item) => item.actionBottom)),
-      }));
-    })()`)) as Array<{ heightSpread: number; actionBottomSpread: number }>;
-    assert.ok(rowAlignment.length >= 1, '宽屏至少应形成一行多卡片');
-    for (const row of rowAlignment) {
-      assert.ok(row.heightSpread <= 2, `同一行卡片应等高，实际相差 ${row.heightSpread}px`);
-      assert.ok(row.actionBottomSpread <= 2, `同一行动作区应贴底对齐，实际相差 ${row.actionBottomSpread}px`);
-    }
     const rhythm = (await page.evaluate(`(() => {
       const cards = Array.from(document.querySelectorAll('#content-discover-list > li'));
-      const excerpts = cards.map((n) => {
-        const el = n.querySelector('.content-discover-excerpt');
-        return el ? Math.round(el.getBoundingClientRect().height) : 0;
-      });
       const covers = cards.map((n) => {
         const el = n.querySelector('.content-discover-cover');
         if (!el) return null;
         const r = el.getBoundingClientRect();
         return r.height ? Number((r.width / r.height).toFixed(2)) : null;
       }).filter((n) => n);
-      return { excerpts, covers };
-    })()`)) as { excerpts: number[]; covers: number[] };
-    const excerptSpread = Math.max(...rhythm.excerpts) - Math.min(...rhythm.excerpts);
-    assert.ok(excerptSpread <= 4, `摘要块高度应一致，实际相差 ${excerptSpread}px`);
+      const list = document.getElementById('content-discover-list');
+      const first = cards[0];
+      const listRect = list && list.getBoundingClientRect();
+      const firstRect = first && first.getBoundingClientRect();
+      return {
+        covers,
+        listDisplay: list ? getComputedStyle(list).display : '',
+        firstWidthDelta: listRect && firstRect ? Math.abs(listRect.width - firstRect.width) : 999,
+      };
+    })()`)) as { covers: number[]; listDisplay: string; firstWidthDelta: number };
+    assert.equal(rhythm.listDisplay, 'block');
+    assert.ok(rhythm.firstWidthDelta <= 2, `首条推荐应占满阅读列，宽度差 ${rhythm.firstWidthDelta}px`);
     for (const ratio of rhythm.covers) {
       assert.ok(Math.abs(ratio - 16 / 9) < 0.08, `封面比例应为 16:9，实际 ${ratio}`);
     }

@@ -76,6 +76,16 @@
       .replace(/&gt;/g, '>');
   }
 
+  function displayExcerpt(value) {
+    let text = decodeEntities(value).replace(/\s+/g, ' ').trim();
+    // Some feeds append their editor's serialized Draft.js state after the
+    // human-readable excerpt. That payload remains on the card for downstream
+    // use, but it is not reader-facing copy.
+    const structuredTail = text.search(/\s*\{\s*\\?["']entityMap\\?["']\s*:/i);
+    if (structuredTail >= 0) text = text.slice(0, structuredTail).trim();
+    return text;
+  }
+
   function sourceLine(card) {
     const bits = [];
     if (card.publisherDisplayName && card.publisherDisplayName !== card.title) bits.push(card.publisherDisplayName);
@@ -120,7 +130,7 @@
   }
 
   function orderPersonalCards(cards) {
-    return (cards || [])
+    const ordered = (cards || [])
       .map((card, index) => ({ card, index, published: Date.parse(String(card.publishedAt || '')) }))
       .sort((a, b) => {
         const aDated = Number.isFinite(a.published);
@@ -131,6 +141,9 @@
         return a.index - b.index;
       })
       .map((row) => row.card);
+    const visualIndex = ordered.findIndex((card) => Boolean(coverUrl(card)));
+    if (visualIndex > 0) ordered.unshift(ordered.splice(visualIndex, 1)[0]);
+    return ordered;
   }
 
   function typeLabel(card) {
@@ -156,9 +169,9 @@
     if (host === 'bgm.tv' || host === 'bangumi.tv') return '打开作品页';
     if (host === 'zh.wikivoyage.org') return '打开攻略';
     if (type === 'video') return '去原站观看';
-    if (type === 'image') return '打开原页';
+    if (type === 'image') return '打开原文';
     if (type === 'audio') return '去原站收听';
-    return '阅读原文';
+    return '打开原文';
   }
 
   // 在对应卡片内展开/收起播放器。地址打不开时在卡片内说明，并保留“去原站”。
@@ -238,6 +251,7 @@
   }
 
   function openCard(card) {
+    // 外部内容交给系统默认浏览器；兔机米保留当前阅读上下文，不在应用里劫持网页。
     if (card.url) window.open(card.url, '_blank', 'noopener,noreferrer');
     if (card.itemId) void act('open', { itemId: card.itemId }, { skipRender: true });
   }
@@ -459,7 +473,7 @@
     }
     const excerpt = document.createElement('p');
     excerpt.className = 'content-discover-excerpt';
-    const raw = decodeEntities(card.text || '').replace(/\s+/g, ' ').trim();
+    const raw = displayExcerpt(card.text || '');
     excerpt.textContent = raw && raw !== String(card.title || '').trim() ? raw : '';
     body.appendChild(excerpt);
     // 应用内播放：播放器只在用户点“在这里播放/收听”后才在这张卡片内展开，
@@ -476,6 +490,9 @@
     }
     const actions = document.createElement('div');
     actions.className = 'content-discover-actions';
+    if (card.url) {
+      actions.appendChild(btn(consumeLabel(card), () => openCard(card), 'content-discover-open'));
+    }
     if (playable) {
       const idle = type === 'video' ? '在这里播放' : '在这里收听';
       const playBtn = btn(idle, () => togglePlayer(card, type, playHost, playBtn, idle), 'primary');
@@ -487,7 +504,6 @@
     summary.textContent = '…';
     summary.setAttribute('aria-label', '更多操作');
     more.appendChild(summary);
-    if (card.url) more.appendChild(btn(consumeLabel(card), () => openCard(card)));
     const basis = card.basisSource;
     if (basis && basis.url && basis.url !== card.url) {
       more.appendChild(btn('看推荐依据', () => window.open(basis.url, '_blank', 'noopener,noreferrer')));
@@ -558,7 +574,18 @@
   }
 
   function friendlyNotice(notice) {
-    return String(notice || '').trim();
+    const text = String(notice || '').trim();
+    if (!text) return '';
+    if (/推荐主链调用失败|统一搜索与正文读取调用失败/.test(text)) {
+      return '这次没有完成搜索，原来的推荐仍然保留。你可以重新搜索，或换一批。';
+    }
+    if (/未完成结构化交付|未完成结果交付/.test(text)) {
+      return '这次没有完成结果整理，原来的推荐仍然保留。你可以重新搜索。';
+    }
+    if (/未退回旧候选链|未用旧候选|RSS|候选兜底链/.test(text)) {
+      return '这次没有取得可核实的新结果，原来的推荐仍然保留。';
+    }
+    return text;
   }
 
   function setStatus(text) {
@@ -716,6 +743,8 @@
     for (const el of switches) {
       el.classList.toggle('active', el.getAttribute('data-discover-section') === activeSection);
     }
+    const settings = document.querySelector('.discover-settings');
+    if (settings) settings.classList.toggle('active', activeSection !== 'for-you');
     if (activeSection === 'sources') void loadSources();
   }
 
@@ -857,29 +886,37 @@
   function renderView(view) {
     const root = $('content-discover');
     if (!root) return;
-    const title = $('content-discover-title');
-    const lead = $('content-discover-lead');
+    if (view && view.feedMode) activeFeedMode = view.feedMode === 'intent' ? 'intent' : 'personal';
     const list = $('content-discover-list');
     const notice = $('content-discover-notice');
     const response = $('content-discover-response');
     const empty = $('content-discover-empty');
     const prefsList = $('content-discover-pref-list');
     const prefEmpty = $('content-discover-pref-empty');
-    if (title) title.textContent = (view && view.headline) || '发现';
     const feedTitle = $('content-discover-feed-title');
+    const intentMode = (view && view.feedMode) === 'intent';
+    if (!intentMode && view && !view.adjustment && (view.cards || []).length) {
+      defaultFeedCards = view.cards.slice();
+    }
+    const intentCards = intentMode ? ((view && view.cards) || []) : [];
+    const showingPersonalFallback = intentMode && intentCards.length === 0 && defaultFeedCards.length > 0;
+    const replenishing = !!(view && view.replenishing);
     if (feedTitle) {
-      feedTitle.textContent = (view && view.feedTitle) || ((view && view.feedMode) === 'intent' ? '当前搜索' : '为你发现');
+      feedTitle.textContent = showingPersonalFallback
+        ? replenishing
+          ? '搜索中，先继续看这些推荐'
+          : '先继续看这些推荐'
+        : (view && view.feedTitle) || (intentMode ? '当前搜索' : '为你发现');
+      feedTitle.classList.toggle('visually-hidden', !intentMode);
     }
     const queryInput = $('content-discover-query');
     if (queryInput && view && view.feedMode === 'intent' && view.searchQuery) {
       queryInput.value = view.searchQuery;
     }
-    if (lead) {
-      lead.textContent =
-        (view && view.lead) || '看文章、图片、音频和视频。';
-    }
-    lastCards = view && view.feedMode === 'intent'
-      ? (view.cards || [])
+    lastCards = intentMode
+      ? showingPersonalFallback
+        ? orderPersonalCards(defaultFeedCards)
+        : intentCards
       : orderPersonalCards((view && view.cards) || []);
     lastRelated = (view && view.relatedCards) || [];
     lastUnjudged = (view && view.unjudgedCards) || [];
@@ -890,11 +927,12 @@
     }
     if (response) {
       const text = String((view && view.responseText) || '').trim();
+      const genericFailure = intentMode && intentCards.length === 0 && /没有在可用时间内完成|没有完成搜索/.test(text);
       response.textContent = text;
-      response.hidden = !text;
+      response.hidden = !text || genericFailure;
     }
-    const replenishing = !!(view && view.replenishing);
     if (root) root.dataset.replenishing = replenishing ? '1' : '0';
+    if (root) root.dataset.personalFallback = showingPersonalFallback ? '1' : '0';
     // 只供诊断读取，不显示。
     const usage = view && view.searchUsage;
     if (root) root.dataset.searchUsage = usage ? JSON.stringify(usage) : '';
@@ -935,8 +973,14 @@
         friendlyNotice(view && view.notice) || '这次没有找到可以直接看的内容。';
     }
     if (empty) empty.hidden = lastCards.length > 0 || replenishing;
+    const recovery = $('content-discover-recovery');
+    if (recovery) recovery.hidden = !intentMode || intentCards.length > 0 || replenishing;
     const back = $('btn-discover-personal');
-    if (back) back.hidden = (view && view.feedMode) !== 'intent';
+    if (back) back.hidden = !intentMode;
+    if (intentMode && intentCards.length === 0 && !replenishing) {
+      const scroller = feedScroller();
+      if (scroller) scroller.scrollTop = 0;
+    }
     const prefs = (view && view.preferences) || [];
     if (prefsList) {
       prefsList.innerHTML = '';
@@ -1183,20 +1227,51 @@
 
   async function refreshBatch() {
     const client = api();
-    if (!client || typeof client.invoke !== 'function') return;
+    if (!client || typeof client.invoke !== 'function' || moreInFlight) return;
+    if (activeFeedMode === 'intent') {
+      const input = $('content-discover-query');
+      if (input) input.value = '';
+      activeSearchGenerationId = newSearchGenerationId();
+      activeFeedMode = 'personal';
+      lastView = {
+        headline: '发现',
+        feedTitle: '为你发现',
+        feedMode: 'personal',
+        cards: defaultFeedCards.slice(),
+        relatedCards: [],
+        accessCards: [],
+        notice: '',
+        searchGenerationId: activeSearchGenerationId,
+      };
+      renderView(lastView);
+      showSection('for-you');
+    }
     moreExhausted = false;
     clearMoreRetry();
-    setStatus('兔机米正在帮你找些值得看的内容……');
+    moreInFlight = true;
+    const refreshBtn = $('btn-discover-refresh');
+    if (refreshBtn) refreshBtn.disabled = true;
+    setStatus('正在准备下一批内容……');
     try {
       const result = await client.invoke('content', {
-        action: 'refresh',
+        action: 'more',
         searchGenerationId: activeSearchGenerationId,
       });
-      applyView(result && result.view);
+      const view = result && result.view;
+      const nextCards = (view && view.cards) || [];
+      if (nextCards.length) {
+        applyView(Object.assign({}, view, { append: false }), 'replace');
+        setStatus('');
+        const scroller = feedScroller();
+        if (scroller) scroller.scrollTop = 0;
+      } else {
+        setStatus(view && view.replenishing ? '下一批正在准备，当前内容继续保留。' : '暂时没有更多新内容。');
+      }
     } catch {
-      setStatus('');
-      const notice = $('content-discover-notice');
-      if (notice) notice.textContent = '暂时无法获取新内容，可以稍后再试或检查联网设置。';
+      setStatus('这次没有换成功，当前内容已经保留，可以稍后再试。');
+    } finally {
+      moreInFlight = false;
+      if (refreshBtn) refreshBtn.disabled = false;
     }
   }
 
@@ -1222,31 +1297,23 @@
     activeSearchGenerationId = gen;
     activeFeedMode = 'intent';
     clearMoreRetry();
-    lastView = null;
     // 搜索一开始就可以取消：最长的等待恰恰发生在第一个 seek 返回之前。
     seekPendingGen = gen;
-    const cancelBtn = $('btn-discover-cancel');
-    if (cancelBtn) cancelBtn.hidden = false;
-    lastCards = [];
-    lastRelated = [];
-    lastUnjudged = [];
     moreExhausted = false;
-    setStatus('兔机米正在准备一些值得看的内容……');
-    const notice = $('content-discover-notice');
-    if (notice) notice.textContent = '';
-    const response = $('content-discover-response');
-    if (response) {
-      response.textContent = '';
-      response.hidden = true;
-    }
-    const root = $('content-discover');
-    if (root) root.dataset.replenishing = '1';
-    for (const id of ['content-discover-list', 'content-discover-related-list', 'content-discover-unjudged-list', 'content-discover-access-list']) {
-      const node = $(id);
-      if (node) node.innerHTML = '';
-    }
-    const feedTitle = $('content-discover-feed-title');
-    if (feedTitle) feedTitle.textContent = '正在找「' + text.slice(0, 24) + '」';
+    lastView = {
+      headline: '发现',
+      feedTitle: '正在找「' + text.slice(0, 24) + '」',
+      feedMode: 'intent',
+      cards: [],
+      relatedCards: [],
+      accessCards: [],
+      searchQuery: text,
+      searchGenerationId: gen,
+      notice: '',
+      replenishing: true,
+    };
+    renderView(lastView);
+    setStatus('正在搜索并核对来源，当前推荐可以继续浏览。');
     if (opts && opts.navigate) await goDiscover({ skipRefresh: true });
     showSection('for-you');
     const initialDeadline = watchDeadline(
@@ -1320,6 +1387,14 @@
         if (message) setStatus(message);
       });
     }
+    const settingsClose = $('btn-discover-settings-close');
+    if (settingsClose && !settingsClose.dataset.bound) {
+      settingsClose.dataset.bound = '1';
+      settingsClose.addEventListener('click', () => {
+        const settings = settingsClose.closest('.discover-settings');
+        if (settings) settings.open = false;
+      });
+    }
     const form = $('content-discover-search');
     if (form && !form.dataset.bound) {
       form.dataset.bound = '1';
@@ -1329,13 +1404,14 @@
         void seek(input ? input.value : '');
       });
     }
-    const switcher = document.querySelector('.discover-switcher');
-    if (switcher && !switcher.dataset.bound) {
-      switcher.dataset.bound = '1';
-      switcher.addEventListener('click', (evt) => {
+    const settings = document.querySelector('.discover-settings');
+    if (settings && !settings.dataset.bound) {
+      settings.dataset.bound = '1';
+      settings.addEventListener('click', (evt) => {
         const btnEl = evt.target && evt.target.closest ? evt.target.closest('[data-discover-section]') : null;
         if (!btnEl) return;
         const section = btnEl.getAttribute('data-discover-section');
+        settings.open = false;
         if (section === 'for-you' && activeFeedMode === 'intent') {
           void showPersonal();
           return;
@@ -1347,6 +1423,8 @@
     if (refreshBtn && !refreshBtn.dataset.bound) {
       refreshBtn.dataset.bound = '1';
       refreshBtn.addEventListener('click', () => {
+        const settings = refreshBtn.closest('.discover-settings');
+        if (settings) settings.open = false;
         moreExhausted = false;
         void refreshBatch();
       });
@@ -1355,6 +1433,8 @@
     if (cancelBtn && !cancelBtn.dataset.bound) {
       cancelBtn.dataset.bound = '1';
       cancelBtn.addEventListener('click', () => {
+        const settings = cancelBtn.closest('.discover-settings');
+        if (settings) settings.open = false;
         void cancelSeek();
       });
     }
@@ -1363,6 +1443,15 @@
       personalBtn.dataset.bound = '1';
       personalBtn.addEventListener('click', () => {
         void showPersonal();
+      });
+    }
+    const retryBtn = $('btn-discover-retry');
+    if (retryBtn && !retryBtn.dataset.bound) {
+      retryBtn.dataset.bound = '1';
+      retryBtn.addEventListener('click', () => {
+        const input = $('content-discover-query');
+        const query = input ? String(input.value || '').trim() : '';
+        if (query) void seek(query);
       });
     }
     const adjustBtn = $('btn-discover-adjust');
@@ -1381,6 +1470,8 @@
         const text = box ? String(box.value || '').trim() : '';
         if (!text) return;
         hideAdjustForm();
+        const settings = adjustForm.closest('.discover-settings');
+        if (settings) settings.open = false;
         showSection('for-you');
         setStatus('正在按你的话调整推荐……');
         void act('adjust', { text: text });
@@ -1431,6 +1522,8 @@
     if (resetRecent && !resetRecent.dataset.bound) {
       resetRecent.dataset.bound = '1';
       resetRecent.addEventListener('click', () => {
+        const settings = resetRecent.closest('.discover-settings');
+        if (settings) settings.open = false;
         moreExhausted = false;
         showSection('for-you');
         setStatus('正在清空最近推荐并重新挑选……');
