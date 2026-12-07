@@ -53,9 +53,13 @@
           <label class="field">
             <span>服务提供方</span>
             <select id="welcome-model-provider">
-              <option value="deepseek">DeepSeek</option>
-              <option value="openai-compatible">自定义服务</option>
+              <option value="">正在加载可用服务…</option>
             </select>
+          </label>
+          <label class="field">
+            <span>使用模型</span>
+            <input id="welcome-model-id" list="welcome-model-options" type="text" placeholder="选择或输入模型名称" autocomplete="off" />
+            <datalist id="welcome-model-options"></datalist>
           </label>
           <label class="field">
             <span>API Key</span>
@@ -72,14 +76,11 @@
               <span>服务地址</span>
               <input id="welcome-model-base-url" type="text" placeholder="例如 https://api.example.com/v1" autocomplete="off" />
             </label>
-            <label class="field">
-              <span>模型名称</span>
-              <input id="welcome-model-id" type="text" placeholder="例如 deepseek-v4-flash" autocomplete="off" />
-            </label>
+            <p id="welcome-model-protocol-hint" class="muted tiny"></p>
           </details>
           <p id="welcome-model-state" class="connection-state" aria-live="polite">连接状态：尚未连接</p>
           <div class="row">
-            <button type="button" id="btn-welcome-save-model" class="primary">保存并验证</button>
+            <button type="button" id="btn-welcome-save-model" class="primary">连接并保存</button>
             <button type="button" id="btn-welcome-skip-model-2" class="ghost">先跳过</button>
           </div>
           <p id="welcome-model-status" class="status" aria-live="polite"></p>
@@ -173,9 +174,14 @@
           <label class="field">
             <span>服务提供方</span>
             <select id="model-provider">
-              <option value="deepseek">DeepSeek</option>
-              <option value="openai-compatible">自定义服务</option>
+              <option value="">正在加载可用服务…</option>
             </select>
+          </label>
+
+          <label class="field">
+            <span>使用模型</span>
+            <input id="model-id" list="model-options" type="text" placeholder="选择或输入模型名称" autocomplete="off" />
+            <datalist id="model-options"></datalist>
           </label>
 
           <label class="field">
@@ -197,14 +203,24 @@
           <p id="model-connection-state" class="connection-state" aria-live="polite">连接状态：尚未连接</p>
 
           <div class="row settings-actions">
-            <button type="button" id="btn-save-model" class="primary">保存</button>
-            <button type="button" id="btn-test-model">测试连接</button>
-            <button type="button" id="btn-delete-model" class="ghost">清除密钥</button>
+            <button type="button" id="btn-save-model" class="primary">连接并保存</button>
           </div>
+
+          <div id="model-connection-summary" class="model-connection-summary" hidden>
+            <span id="model-connection-summary-text"></span>
+            <button type="button" id="btn-model-start-chat" class="ghost">开始对话</button>
+          </div>
+
+          <details class="advanced-connection">
+            <summary>管理已保存连接</summary>
+            <div class="row">
+              <button type="button" id="btn-delete-model" class="ghost">清除密钥</button>
+            </div>
+          </details>
 
           <details id="advanced-connection" class="advanced-connection">
             <summary>高级连接</summary>
-            <p class="muted tiny">仅在自定义服务时需要。普通使用可保持收起。</p>
+            <p class="muted tiny">预设服务通常无需修改；其他兼容服务需要填写。</p>
             <label class="field">
               <span>服务地址</span>
               <input
@@ -214,10 +230,7 @@
                 autocomplete="off"
               />
             </label>
-            <label class="field">
-              <span>模型名称</span>
-              <input id="model-id" type="text" placeholder="例如 deepseek-v4-flash" autocomplete="off" />
-            </label>
+            <p id="model-protocol-hint" class="muted tiny"></p>
             <div class="row">
               <button type="button" id="btn-restore-model-preset" class="ghost">恢复推荐设置</button>
             </div>

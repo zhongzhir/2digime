@@ -70,6 +70,11 @@ contextBridge.exposeInMainWorld("digitalMe", {
     ipcRenderer.on("shell:boot", handler);
     return () => ipcRenderer.removeListener("shell:boot", handler);
   },
+  onModelActivationFailed(listener) {
+    const handler = (_evt, error) => listener(error || {});
+    ipcRenderer.on("shell:model-activation-failed", handler);
+    return () => ipcRenderer.removeListener("shell:model-activation-failed", handler);
+  },
   dialogs: {
     pickOpenFiles: () => ipcRenderer.invoke("shell:pickOpenFiles"),
     pickOpenDirectory: () => ipcRenderer.invoke("shell:pickOpenDirectory"),

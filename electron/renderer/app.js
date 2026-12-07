@@ -119,6 +119,8 @@
     welcomeModelApiKey: document.getElementById("welcome-model-api-key"),
     welcomeModelBaseUrl: document.getElementById("welcome-model-base-url"),
     welcomeModelId: document.getElementById("welcome-model-id"),
+    welcomeModelOptions: document.getElementById("welcome-model-options"),
+    welcomeModelProtocolHint: document.getElementById("welcome-model-protocol-hint"),
     welcomeModelState: document.getElementById("welcome-model-state"),
     btnWelcomeSaveModel: document.getElementById("btn-welcome-save-model"),
     welcomeModelStatus: document.getElementById("welcome-model-status"),
@@ -134,6 +136,8 @@
     modelProvider: document.getElementById("model-provider"),
     modelBaseUrl: document.getElementById("model-base-url"),
     modelId: document.getElementById("model-id"),
+    modelOptions: document.getElementById("model-options"),
+    modelProtocolHint: document.getElementById("model-protocol-hint"),
     modelApiKey: document.getElementById("model-api-key"),
     modelKeyState: document.getElementById("model-key-state"),
     modelConnectionState: document.getElementById("model-connection-state"),
@@ -146,6 +150,9 @@
     testModel: document.getElementById("btn-test-model"),
     deleteModel: document.getElementById("btn-delete-model"),
     settingsStatus: document.getElementById("settings-status"),
+    modelConnectionSummary: document.getElementById("model-connection-summary"),
+    modelConnectionSummaryText: document.getElementById("model-connection-summary-text"),
+    modelStartChat: document.getElementById("btn-model-start-chat"),
     aiCapabilityState: document.getElementById("ai-capability-state"),
     aiServiceLabel: document.getElementById("ai-service-label"),
     aiAllowanceLabel: document.getElementById("ai-allowance-label"),
@@ -628,6 +635,7 @@
   window.__dmGetChatGuideMode = () => chatGuideMode;
   let shellStatus = null;
   let shellBootInfo = null;
+  let modelActivationPending = false;
   let displayModelName = null;
   let connectionRefreshSeq = 0;
   /** @type {'document'|'bundle'} */
@@ -643,16 +651,8 @@
   let lastQualityBannerText = "";
   let copyBlockedFailed = false;
 
-  const presets = {
-    deepseek: {
-      baseUrl: "https://api.deepseek.com/v1",
-      model: "deepseek-v4-flash",
-    },
-    "openai-compatible": {
-      baseUrl: "",
-      model: "",
-    },
-  };
+  /** 主进程连接器目录的只读投影；renderer 不维护第二份品牌配置。 */
+  let connectorCatalog = [];
   /** 用户本会话是否改过高级连接字段（避免误覆盖已保存自定义值） */
   let advancedFieldsDirty = false;
   let settingsConnectionLabel = "尚未连接";
@@ -996,27 +996,74 @@
     els.welcomeModelState.classList.toggle("is-ok", tone === "ok");
   }
 
+  function protocolLabel(protocol) {
+    return protocol === "anthropic-messages" ? "Anthropic Messages" : "OpenAI Chat Completions";
+  }
+
+  function connectorFor(id) {
+    return connectorCatalog.find((item) => item.id === id) || connectorCatalog[0] || null;
+  }
+
+  function populateConnectorSelect(select, selectedId) {
+    if (!select || !connectorCatalog.length) return;
+    select.innerHTML = "";
+    for (const connector of connectorCatalog) {
+      const option = document.createElement("option");
+      option.value = connector.id;
+      option.textContent = connector.label;
+      select.appendChild(option);
+    }
+    const wanted = connectorFor(selectedId);
+    if (wanted) select.value = wanted.id;
+  }
+
+  function populateModelOptions(list, connector) {
+    if (!list) return;
+    list.innerHTML = "";
+    for (const model of (connector && connector.models) || []) {
+      const option = document.createElement("option");
+      option.value = model;
+      list.appendChild(option);
+    }
+  }
+
+  function adoptConnectorCatalog(status) {
+    const next = status && Array.isArray(status.connectors) ? status.connectors : [];
+    if (!next.length) return;
+    connectorCatalog = next.map((item) => ({ ...item }));
+    const current = (status && status.providerPreset) || connectorCatalog[0].id;
+    populateConnectorSelect(els.modelProvider, current);
+    populateConnectorSelect(els.welcomeModelProvider, current);
+  }
+
+  function applyConnectorToForm(kind, opts) {
+    const welcome = kind === "welcome";
+    const providerEl = welcome ? els.welcomeModelProvider : els.modelProvider;
+    const baseEl = welcome ? els.welcomeModelBaseUrl : els.modelBaseUrl;
+    const modelEl = welcome ? els.welcomeModelId : els.modelId;
+    const optionsEl = welcome ? els.welcomeModelOptions : els.modelOptions;
+    const hintEl = welcome ? els.welcomeModelProtocolHint : els.modelProtocolHint;
+    const connector = connectorFor(providerEl && providerEl.value);
+    if (!connector) return;
+    const force = !!(opts && opts.force);
+    if (force || !String(baseEl.value || "").trim()) baseEl.value = connector.baseUrl || "";
+    if (force || !String(modelEl.value || "").trim()) modelEl.value = connector.model || "";
+    populateModelOptions(optionsEl, connector);
+    if (hintEl) hintEl.textContent = `接口协议：${protocolLabel(connector.protocol)}`;
+    const advanced = welcome ? baseEl.closest("details") : els.advancedConnection;
+    if (advanced) advanced.open = !!connector.custom;
+  }
+
   function fillWelcomeModelForm() {
     const status = shellStatus || {};
-    const preset =
-      status.providerPreset ||
-      (status.baseUrl && String(status.baseUrl).includes("deepseek")
-        ? "deepseek"
-        : status.baseUrl
-          ? "openai-compatible"
-          : "deepseek");
-    const provider = preset === "deepseek" ? "deepseek" : "openai-compatible";
-    if (els.welcomeModelProvider) els.welcomeModelProvider.value = provider;
+    adoptConnectorCatalog(status);
+    const provider = connectorFor(status.providerPreset) || connectorCatalog[0];
+    if (els.welcomeModelProvider && provider) els.welcomeModelProvider.value = provider.id;
     const savedBase = status.baseUrl || "";
     const savedModel = status.model || "";
-    if (els.welcomeModelBaseUrl) {
-      els.welcomeModelBaseUrl.value =
-        provider === "deepseek" ? savedBase || presets.deepseek.baseUrl : savedBase;
-    }
-    if (els.welcomeModelId) {
-      els.welcomeModelId.value =
-        provider === "deepseek" ? savedModel || presets.deepseek.model : savedModel;
-    }
+    if (els.welcomeModelBaseUrl) els.welcomeModelBaseUrl.value = savedBase || (provider && provider.baseUrl) || "";
+    if (els.welcomeModelId) els.welcomeModelId.value = savedModel || (provider && provider.model) || "";
+    applyConnectorToForm("welcome", { force: false });
     if (els.welcomeModelApiKey) {
       els.welcomeModelApiKey.value = "";
       els.welcomeModelApiKey.type = "password";
@@ -1241,11 +1288,7 @@
     } else if (info && info.modelReady === false) {
       displayModelName = null;
     }
-    if (shellStatus && shellStatus.presets && shellStatus.presets.deepseek) {
-      presets.deepseek.baseUrl =
-        shellStatus.presets.deepseek.baseUrl || presets.deepseek.baseUrl;
-      presets.deepseek.model = shellStatus.presets.deepseek.model || presets.deepseek.model;
-    }
+    adoptConnectorCatalog(shellStatus || {});
     if (info && info.remoteCapability) {
       refreshRemoteCapabilityUi(info.remoteCapability);
     }
@@ -1262,7 +1305,11 @@
   }
 
   function userFacingModelError(err, fallback) {
-    const raw = redactSecrets((err && err.message) || String(err || ""));
+    const detail = err && err.error ? err.error : err;
+    if (detail && typeof detail.message === "string" && detail.kind) {
+      return detail.message;
+    }
+    const raw = redactSecrets((detail && detail.message) || String(detail || ""));
     const msg = raw.split("\n")[0].trim();
     if (/免费 AI 额度已经用完|ALLOWANCE_EXHAUSTED/i.test(raw)) {
       return "兔机米提供的免费 AI 额度已经用完。";
@@ -1295,6 +1342,16 @@
     els.modelConnectionState.textContent = `连接状态：${settingsConnectionLabel}`;
     els.modelConnectionState.classList.toggle("is-error", tone === "error");
     els.modelConnectionState.classList.toggle("is-ok", tone === "ok");
+    if (els.modelConnectionSummary) {
+      const connected = tone === "ok";
+      els.modelConnectionSummary.hidden = !connected;
+      if (connected && els.modelConnectionSummaryText) {
+        const connector = connectorFor(els.modelProvider && els.modelProvider.value);
+        const providerName = (connector && connector.label) || "模型服务";
+        const model = (els.modelId && els.modelId.value.trim()) || (shellStatus && shellStatus.model) || "当前模型";
+        els.modelConnectionSummaryText.textContent = `${providerName} · ${model} 已连接`;
+      }
+    }
   }
 
   function isCredentialConfigured() {
@@ -1434,31 +1491,14 @@
 
   function syncAdvancedOpenForProvider() {
     if (!els.advancedConnection) return;
-    const custom = els.modelProvider && els.modelProvider.value === "openai-compatible";
-    if (custom) els.advancedConnection.open = true;
+    const connector = connectorFor(els.modelProvider && els.modelProvider.value);
+    if (connector && connector.custom) els.advancedConnection.open = true;
   }
 
   function applyProviderPreset(opts) {
-    const force = !!(opts && opts.force);
-    const key = els.modelProvider.value;
-    const preset = presets[key] || presets["openai-compatible"];
-    if (key === "deepseek") {
-      if (force || !advancedFieldsDirty) {
-        els.modelBaseUrl.value = preset.baseUrl;
-        els.modelId.value = preset.model;
-        advancedFieldsDirty = false;
-      }
-      if (els.advancedConnection && !(opts && opts.keepAdvancedOpen)) {
-        els.advancedConnection.open = false;
-      }
-    } else {
-      syncAdvancedOpenForProvider();
-      if (force) {
-        els.modelBaseUrl.value = "";
-        els.modelId.value = "";
-        advancedFieldsDirty = false;
-      }
-    }
+    applyConnectorToForm("settings", { force: !!(opts && opts.force) });
+    advancedFieldsDirty = false;
+    if (els.advancedConnection && opts && opts.keepAdvancedOpen) els.advancedConnection.open = true;
   }
 
   async function refreshFilesystemGrantUi() {
@@ -1502,24 +1542,14 @@
 
   function fillSettingsForm() {
     const status = shellStatus || {};
-    const preset =
-      status.providerPreset ||
-      (status.baseUrl && String(status.baseUrl).includes("deepseek")
-        ? "deepseek"
-        : status.baseUrl
-          ? "openai-compatible"
-          : "deepseek");
-    const provider = preset === "deepseek" ? "deepseek" : "openai-compatible";
-    els.modelProvider.value = provider;
+    adoptConnectorCatalog(status);
+    const provider = connectorFor(status.providerPreset) || connectorCatalog[0];
+    if (provider) els.modelProvider.value = provider.id;
     const savedBase = status.baseUrl || "";
     const savedModel = status.model || "";
-    if (provider === "deepseek") {
-      els.modelBaseUrl.value = savedBase || presets.deepseek.baseUrl;
-      els.modelId.value = savedModel || presets.deepseek.model;
-    } else {
-      els.modelBaseUrl.value = savedBase;
-      els.modelId.value = savedModel;
-    }
+    els.modelBaseUrl.value = savedBase || (provider && provider.baseUrl) || "";
+    els.modelId.value = savedModel || (provider && provider.model) || "";
+    applyConnectorToForm("settings", { force: false });
     advancedFieldsDirty = false;
     els.modelApiKey.value = "";
     if (els.modelApiKey) els.modelApiKey.type = "password";
@@ -1533,7 +1563,7 @@
       els.toggleApiKey.setAttribute("aria-pressed", "false");
     }
     if (els.advancedConnection) {
-      els.advancedConnection.open = provider === "openai-compatible";
+      els.advancedConnection.open = !!(provider && provider.custom);
     }
     updateKeyStateUi();
     syncMainModelConnectionLabel();
@@ -6117,7 +6147,10 @@
         const apiKey = els.welcomeModelApiKey ? (els.welcomeModelApiKey.value || "").trim() : "";
         const baseUrl = els.welcomeModelBaseUrl ? (els.welcomeModelBaseUrl.value || "").trim() : "";
         const model = els.welcomeModelId ? (els.welcomeModelId.value || "").trim() : "";
-        const provider = els.welcomeModelProvider ? els.welcomeModelProvider.value : "deepseek";
+        const provider = els.welcomeModelProvider
+          ? els.welcomeModelProvider.value
+          : (connectorCatalog[0] && connectorCatalog[0].id) || "";
+        const connector = connectorFor(provider);
         const configured = isCredentialConfigured();
         if (!apiKey && !configured) {
           showStatus(els.welcomeModelStatus, "请输入 API Key 后再保存", true);
@@ -6137,8 +6170,15 @@
           baseUrl,
           model,
           providerPreset: provider,
+          protocol: connector && connector.protocol,
           allowExistingKey: !apiKey && configured,
         });
+        if (!result || result.ok === false) {
+          const facing = userFacingModelError(result, "连接失败，请检查填写内容");
+          showStatus(els.welcomeModelStatus, facing, true);
+          setWelcomeModelStateLabel("无法连接", "error");
+          return;
+        }
         rememberShellMeta(result || {});
         if (els.welcomeModelApiKey) {
           els.welcomeModelApiKey.value = "";
@@ -6679,27 +6719,27 @@
       })();
     }
   });
+  if (els.modelStartChat) {
+    els.modelStartChat.addEventListener("click", async () => {
+      setView("shell");
+      await setNav("chat");
+    });
+  }
   if (els.helpBack) els.helpBack.addEventListener("click", () => setView(returnView || "shell"));
   els.modelProvider.addEventListener("change", () => {
-    const next = els.modelProvider.value;
-    if (next === "deepseek") {
-      // 主动选择预设：套用推荐；若用户本会话已改高级字段且不像 DeepSeek，则保留并打开高级区提示
-      const base = String(els.modelBaseUrl.value || "");
-      const customUnlikeDeepseek = advancedFieldsDirty && base && !base.includes("deepseek");
-      if (customUnlikeDeepseek) {
-        if (els.advancedConnection) els.advancedConnection.open = true;
-        showStatus(
-          els.settingsStatus,
-          "已切换到 DeepSeek。当前高级连接仍保留你改过的内容；需要推荐值可点「恢复推荐设置」。",
-        );
-      } else {
-        applyProviderPreset({ force: true });
-      }
-    } else {
-      syncAdvancedOpenForProvider();
-      showStatus(els.settingsStatus, "自定义服务请填写高级连接中的服务地址与模型名称。");
-    }
+    applyProviderPreset({ force: true });
+    const connector = connectorFor(els.modelProvider.value);
+    showStatus(
+      els.settingsStatus,
+      connector && connector.custom ? "请填写服务地址和模型名称。" : "已填入推荐连接参数。",
+    );
   });
+  if (els.welcomeModelProvider) {
+    els.welcomeModelProvider.addEventListener("change", () => {
+      applyConnectorToForm("welcome", { force: true });
+      showStatus(els.welcomeModelStatus, "");
+    });
+  }
   if (els.modelBaseUrl) {
     els.modelBaseUrl.addEventListener("input", () => {
       advancedFieldsDirty = true;
@@ -6721,10 +6761,9 @@
   }
   if (els.restoreModelPreset) {
     els.restoreModelPreset.addEventListener("click", () => {
-      els.modelProvider.value = "deepseek";
       applyProviderPreset({ force: true, keepAdvancedOpen: true });
       if (els.advancedConnection) els.advancedConnection.open = true;
-      showStatus(els.settingsStatus, "已恢复 DeepSeek 推荐设置。可继续保存。");
+      showStatus(els.settingsStatus, "已恢复当前服务的推荐设置。可继续连接。");
       setSettingsTechDetail("");
     });
   }
@@ -6839,6 +6878,7 @@
       const apiKey = (els.modelApiKey.value || "").trim();
       const baseUrl = (els.modelBaseUrl.value || "").trim();
       const model = (els.modelId.value || "").trim();
+      const connector = connectorFor(els.modelProvider.value);
       const configured = isCredentialConfigured();
       if (!apiKey && !configured) {
         showStatus(els.settingsStatus, "请输入 API Key 后再保存", true);
@@ -6851,22 +6891,24 @@
         setConnectionStateLabel("尚未连接", "error");
         return;
       }
-      if (els.modelProvider.value === "openai-compatible" && (!baseUrl || !model)) {
-        if (els.advancedConnection) els.advancedConnection.open = true;
-        showStatus(els.settingsStatus, "自定义服务需要填写服务地址与模型名称", true);
-        return;
-      }
       els.saveModel.disabled = true;
       setConnectionStateLabel("正在检查", null);
-      showStatus(els.settingsStatus, "正在保存…");
+      showStatus(els.settingsStatus, "正在连接，成功后保存…");
       setSettingsTechDetail("");
       const result = await api.saveModelCredential({
         apiKey,
         baseUrl,
         model,
         providerPreset: els.modelProvider.value,
+        protocol: connector && connector.protocol,
         allowExistingKey: !apiKey && configured,
       });
+      if (!result || result.ok === false) {
+        const facing = userFacingModelError(result, "连接失败，请检查填写内容");
+        showStatus(els.settingsStatus, facing, true);
+        setConnectionStateLabel("无法连接", "error");
+        return;
+      }
       rememberShellMeta(result || {});
       els.modelApiKey.value = "";
       if (els.modelApiKey) els.modelApiKey.type = "password";
@@ -6876,14 +6918,15 @@
       }
       advancedFieldsDirty = false;
       updateKeyStateUi();
-      await refreshConnectionFromCapabilities();
-      if (isMainModelConnected()) {
-        setConnectionStateLabel("已连接", "ok");
-        showStatus(els.settingsStatus, "已保存并连接。");
-      } else {
-        setConnectionStateLabel("尚未确认（可测试连接）", null);
-        showStatus(els.settingsStatus, "已保存密钥。可点「测试连接」确认。");
-      }
+      modelActivationPending = !!result.activationPending;
+      if (!modelActivationPending) await refreshConnectionFromCapabilities();
+      setConnectionStateLabel(modelActivationPending ? "已连接，正在启用" : "已连接", "ok");
+      showStatus(
+        els.settingsStatus,
+        modelActivationPending
+          ? "连接成功，已安全保存；正在启用对话能力…"
+          : "连接成功，已安全保存。",
+      );
     } catch (err) {
       const facing = userFacingModelError(err, "保存失败，请检查密钥或高级连接设置");
       showStatus(els.settingsStatus, facing, true);
@@ -7052,13 +7095,19 @@
     });
   }
 
-  els.testModel.addEventListener("click", async () => {
+  if (els.testModel) els.testModel.addEventListener("click", async () => {
     const keptKey = els.modelApiKey ? els.modelApiKey.value : "";
     try {
       setConnectionStateLabel("正在检查", null);
       showStatus(els.settingsStatus, "正在用已保存的连接探测（与对话相同）…");
       setSettingsTechDetail("");
-      const result = await api.testModelConnection({});
+      const result = await api.testModelConnection({
+        baseUrl: (els.modelBaseUrl.value || "").trim(),
+        model: (els.modelId.value || "").trim(),
+        apiKey: (els.modelApiKey.value || "").trim() || undefined,
+        providerPreset: els.modelProvider.value,
+        protocol: (connectorFor(els.modelProvider.value) || {}).protocol,
+      });
       if (els.modelApiKey) els.modelApiKey.value = keptKey;
       await refreshConnectionFromCapabilities();
       const status = await api.getModelStatus();
@@ -10201,6 +10250,7 @@
   });
 
   api.onBoot(async (info) => {
+    const completedModelActivation = modelActivationPending && !!(info && info.modelReady);
     rememberShellMeta(info || {});
     if (info && info.brand && window.DigitalMeBrandUi) {
       window.DigitalMeBrandUi.applyBrand(info.brand);
@@ -10209,6 +10259,11 @@
     else await refreshInstitutionStatus();
     await refreshConnectionFromCapabilities();
     if (currentView === "settings") fillSettingsForm();
+    if (completedModelActivation) {
+      modelActivationPending = false;
+      setConnectionStateLabel("已连接", "ok");
+      showStatus(els.settingsStatus, "连接成功，已安全保存并启用。");
+    }
     if (currentView === "shell") {
       try {
         if (activeNav === "subject") {
@@ -10234,6 +10289,15 @@
       }
     }
   });
+
+  if (typeof api.onModelActivationFailed === "function") {
+    api.onModelActivationFailed((error) => {
+      modelActivationPending = false;
+      const facing = userFacingModelError(error, "配置已保存，但启用失败；请重启应用后重试");
+      setConnectionStateLabel("配置已保存，启用失败", "error");
+      showStatus(els.settingsStatus, facing, true);
+    });
+  }
 
   (async () => {
     if (typeof api.getModelStatus === "function") {
