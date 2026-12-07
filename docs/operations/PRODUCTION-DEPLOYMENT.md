@@ -2,7 +2,9 @@
 
 ## 结论
 
-2digime.com 与 www.2digime.com 当前都通过 A 记录指向 47.94.210.18。该地址属于阿里云轻量应用服务器 `92fd4c0d20d44bf4b2616eacf1b3ef1e`（宝塔Linux面板-rmtg），与 allmeme.online 同机。2digime 使用独立 Nginx vhost 和独立目录；正式发布采用 GitHub Actions 通过受限 SSH 身份只同步该目录，GitHub Pages 仅保留为灾备预览。
+2026-12-07 发现生产配置漂移：`2digime.com` 的 A 记录已经指向 `60.205.12.140`，但 GitHub production environment 的 `PROD_SSH_HOST` 仍为 `47.94.210.18`。发布工作流会成功把文件同步到旧主机，但公网域名仍返回旧页面；只检查 HTTP 200 会形成假成功。必须先在新主机独立核验 Nginx root、部署用户、权限和 host key，再更新环境变量与密钥。不得因 DNS 地址看起来明确就直接复用旧主机凭据。
+
+下述 `47.94.210.18` 结构是 2026-09-27 已验收基线，不再表示 2026-12-07 的当前生产事实。该地址属于阿里云轻量应用服务器 `92fd4c0d20d44bf4b2616eacf1b3ef1e`（宝塔Linux面板-rmtg），与 allmeme.online 同机。2digime 使用独立 Nginx vhost 和独立目录；正式发布采用 GitHub Actions 通过受限 SSH 身份只同步该目录，GitHub Pages 仅保留为灾备预览。
 
 ## GitHub production environment
 
@@ -46,7 +48,7 @@ Secrets：
 4. 正式部署重新构建并检查不得残留旧 GitHub Pages canonical。
 5. 站点压缩包通过固定 host key 的 SSH 上传。
 6. 服务端确认目标路径、创建暂存与回滚副本，再用 rsync --delete 同步。
-7. 自动访问首页、个人版、机构版、下载、资讯与 RSS，全部为 200 才通过。
+7. 自动访问首页、个人版、机构版、下载、资讯与 RSS；除全部为 200 外，公网下载页还必须与本次从 `main` 部署的文件完全一致，才能通过。
 8. Grok 的 publish_news 工作流使用同一个正式站发布流程。
 9. GitHub 发布任一新 Release 后，`sync-latest-release.yml` 自动选取最新已发布版本的 Windows 安装包与 ZIP，同步下载链接、版本号和 SHA256并提交到 `main`；随后显式从 `main` 调用 `pages.yml` 发布 Pages 与正式站，避免 release tag 被 `github-pages` 环境保护规则拒绝。资产命名可以随版本变化。
 

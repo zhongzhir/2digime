@@ -107,3 +107,8 @@ jobs:
             curl --fail --silent --show-error --retry 5 --retry-delay 3 "https://2digime.com$path" > /dev/null
           done
           curl --fail --silent --show-error --retry 5 --retry-delay 3 https://2digime.com/news/ | grep -q "兔机米资讯"
+          curl --fail --silent --show-error --retry 5 --retry-delay 3 https://2digime.com/download/ > /tmp/2digime-production-download.html
+          if ! cmp -s site/download/index.html /tmp/2digime-production-download.html; then
+            echo "::error::Production download page does not match the deployed main revision"
+            exit 1
+          fi
