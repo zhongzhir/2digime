@@ -25,12 +25,14 @@ async function tell(page: Page, text: string): Promise<void> {
 
 test('B2 Electron：整体认知居中双栏，并完成下载、预检和隔离恢复', { timeout: 240_000 }, async () => {
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dmv2-ds-b2-'));
+  const expectedPackagePath = path.join(workDir, '兔机米-数字之我-测试.json');
   const evidenceDir = path.resolve('build', 'evidence', 'product-foundation-next-01');
   await fs.mkdir(evidenceDir, { recursive: true });
   const harness = await launchDigitalMeElectron({
     extraEnv: {
       DIGITALME_V2_DIGITAL_SELF_STUB: '1',
       DIGITALME_V2_TEST_SAVE_DIR: workDir,
+      DIGITALME_V2_TEST_SAVE_FILE: expectedPackagePath,
     },
   });
   try {
@@ -91,6 +93,7 @@ test('B2 Electron：整体认知居中双栏，并完成下载、预检和隔离
     const packageFiles = (await fs.readdir(workDir)).filter((name) => name.endsWith('.json'));
     assert.equal(packageFiles.length, 1);
     const packagePath = path.join(workDir, packageFiles[0]!);
+    assert.equal(packagePath, expectedPackagePath);
     const packageJson = JSON.parse(await fs.readFile(packagePath, 'utf8')) as {
       format?: string;
       digitalSelf?: { understandings?: unknown[] };

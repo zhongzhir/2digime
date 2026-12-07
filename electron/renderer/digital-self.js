@@ -1166,13 +1166,16 @@
     if (exportBtn) {
       exportBtn.addEventListener('click', async () => {
         const client = api();
-        if (!client || !client.dialogs || typeof client.dialogs.pickSaveDirectory !== 'function') return;
-        const targetDir = await client.dialogs.pickSaveDirectory();
-        if (!targetDir) return;
+        if (!client || !client.dialogs || typeof client.dialogs.pickDigitalSelfExportPath !== 'function') {
+          setPortabilityNotice('暂时无法选择数据包的保存位置。');
+          return;
+        }
+        const targetPath = await client.dialogs.pickDigitalSelfExportPath();
+        if (!targetPath) return;
         setBusy(true);
         setPortabilityNotice('正在整理并校验你的数字之我…');
         try {
-          const result = await invoke('export', { targetDir: targetDir });
+          const result = await invoke('export', { targetPath: targetPath });
           const name = String((result && result.exportPath) || '').split(/[\\/]/).pop() || '数字之我数据包';
           const checksum = result && result.portability && result.portability.checksum
             ? String(result.portability.checksum).slice(0, 12)

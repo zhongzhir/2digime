@@ -1167,6 +1167,21 @@ function registerIpc() {
     return result.filePaths[0];
   });
 
+  ipcMain.handle("shell:pickDigitalSelfExportPath", async () => {
+    if (isElectronTestHarness() && process.env.DIGITALME_V2_TEST_SAVE_FILE) {
+      return path.resolve(String(process.env.DIGITALME_V2_TEST_SAVE_FILE));
+    }
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: "保存数字之我数据包",
+      defaultPath: path.join(app.getPath("downloads"), `兔机米-数字之我-${stamp}.json`),
+      buttonLabel: "保存",
+      filters: [{ name: "数字之我数据包", extensions: ["json"] }],
+    });
+    if (result.canceled || !result.filePath) return null;
+    return /\.json$/i.test(result.filePath) ? result.filePath : `${result.filePath}.json`;
+  });
+
   /** 默认主体包目录(userData/subjects/default)，首次无需用户选择文件夹。 */
   ipcMain.handle("shell:getDefaultSubjectDir", async () => {
     const { resolveDefaultSubjectDir, defaultPackageExists } = require("./default-package.cjs");

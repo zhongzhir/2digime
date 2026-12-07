@@ -79,6 +79,7 @@ contextBridge.exposeInMainWorld("digitalMe", {
     pickOpenFiles: () => ipcRenderer.invoke("shell:pickOpenFiles"),
     pickOpenDirectory: () => ipcRenderer.invoke("shell:pickOpenDirectory"),
     pickSaveDirectory: () => ipcRenderer.invoke("shell:pickSaveDirectory"),
+    pickDigitalSelfExportPath: () => ipcRenderer.invoke("shell:pickDigitalSelfExportPath"),
   },
   inspectSoftwareProject: (folderPath) =>
     ipcRenderer.invoke("shell:inspectSoftwareProject", { path: folderPath }),

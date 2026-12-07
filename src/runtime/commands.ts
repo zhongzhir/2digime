@@ -1117,6 +1117,7 @@ export interface CommandMap {
       understandingId?: string;
       filePath?: string;
       targetDir?: string;
+      targetPath?: string;
       automationId?: string;
       receiptId?: string;
       eventKey?: string;

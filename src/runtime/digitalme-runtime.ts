@@ -648,7 +648,8 @@ export class DigitalMeRuntime {
     if (input.action === 'export') {
       const pkg = this.subject.requireActive();
       const targetDir = String(input.targetDir || '').trim();
-      if (!targetDir) throw new Error('请选择保存数字之我数据包的文件夹。');
+      const targetPath = String(input.targetPath || '').trim();
+      if (!targetDir && !targetPath) throw new Error('请选择数字之我数据包的保存位置。');
       const digitalSelf = await readDigitalSelf(pkg.rootDir, pkg.id, nowIso());
       const grants = await listActiveFilesystemGrants(pkg.rootDir);
       const exported = await exportPortableDigitalSelfPackage({
@@ -661,7 +662,8 @@ export class DigitalMeRuntime {
           kind: 'local-filesystem' as const,
           grantedAt: grant.grantedAt,
         })),
-        targetDir,
+        ...(targetDir ? { targetDir } : {}),
+        ...(targetPath ? { targetPath } : {}),
         exportedAt: nowIso(),
       });
       return {
