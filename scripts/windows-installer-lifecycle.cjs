@@ -47,7 +47,18 @@ function latestCandidate() {
 
 function shouldSkipProfilePath(relative) {
   const parts = relative.split(path.sep);
-  const volatileDirs = new Set(['Cache', 'Code Cache', 'GPUCache', 'DawnCache', 'DawnGraphiteCache', 'DawnWebGPUCache', 'Crashpad']);
+  const volatileDirs = new Set([
+    'Cache',
+    'Code Cache',
+    'GPUCache',
+    'DawnCache',
+    'DawnGraphiteCache',
+    'DawnWebGPUCache',
+    'Crashpad',
+    // Chromium renderer bookkeeping changes when the installer briefly starts the app.
+    // It is not Subject Package or owner-authored data and must not fail retention checks.
+    'Session Storage',
+  ]);
   if (parts.some((part) => volatileDirs.has(part))) return true;
   const name = parts[parts.length - 1] || '';
   return name === 'LOCK' || name === 'LOG' || name === 'LOG.old' || name.startsWith('Singleton');
