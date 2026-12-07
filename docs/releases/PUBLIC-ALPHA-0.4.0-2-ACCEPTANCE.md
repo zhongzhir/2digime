@@ -2,7 +2,7 @@
 
 **日期：** 2026-12-07
 **范围：** 数字之我下载修复、发现频道近期改进、AI 连接配置与 Anthropic 支持、README 开源与开放内容倡议。
-**状态：** GitHub Release 已公开；最终安装包已替换桌面旧版；README 与官网源码已切换到本版。正式域名仍返回上一版，原因是 DNS 与 SSH 部署目标漂移，不能记为官网发布完成。全量旧测试仍未通过。
+**状态：** GitHub Release、最终安装、README、GitHub Pages 灾备与 `2digime.com` 正式下载页均已发布并验收。全量旧测试仍未通过。
 
 ## 用户可见结果
 
@@ -42,11 +42,11 @@ GitHub 远端三个资产均为 `uploaded`，远端 digest 与本地最终资产
 
 ## 官网发布状态
 
-GitHub Release 发布后，自动同步机器人在 `main` 生成下载链接提交，GitHub Pages 工作流通过；正式站工作流 `47741759670` 也显示成功。但公网回读的 `https://2digime.com/download/` 仍是 `v0.4.0-public-alpha.1`，响应头 `Last-Modified` 仍为 2026-12-06。进一步核对发现域名 A 记录现为 `60.205.12.140`，而 GitHub production environment 仍把文件部署到历史主机 `47.94.210.18`。
+GitHub Release 发布后，自动同步机器人在 `main` 生成下载链接提交。首次正式站工作流只检查 HTTP 200，文件实际同步到历史主机 `47.94.210.18`，而域名已经指向 `60.205.12.140`；公网因此仍返回上一版。随后把发布门补强为「公网下载页必须与本次 `main` 文件完全一致」，联合工作流 `47742278157` 准确地让 GitHub Pages 通过、正式站验证失败，没有继续把旧页面记成部署成功。
 
-本轮没有擅自把 SSH 目标改到新 IP：新主机的 Nginx root、部署账号、权限和 host key 均未独立核验，复用旧密钥会越过生产安全边界。已把正式工作流补强为「公网下载页必须与本次 `main` 文件完全一致」，以后不会再把仅 HTTP 200 的旧页面记成部署成功。当前用户应从上述 GitHub Release 或 README 直接下载本版；正式域名更新需要先完成新服务器发布身份核验。
+新服务器实际 Nginx root 经核验为 `/var/www/2digime.com`。专用无密码用户 `deploy2digime` 只在该目录获得 ACL；GitHub production 的主机、固定 ED25519 主机密钥和站点路径同步更新，工作流目标白名单也改为该唯一目录。没有修改 Nginx、DNS、证书或其它站点。
 
-补强后的联合工作流 `47742278157` 已证明门禁生效：GitHub Pages 灾备部署成功，正式站的「Verify production」因公网下载页与 `main` 不一致而失败。该失败是对当前生产漂移的准确报告，不是新版安装包或 GitHub Release 失败。
+最终联合工作流 `47745309462` 完整通过：GitHub Pages、SSH 上传、服务器端备份与回滚保护、rsync 同步以及正式站内容一致性校验均成功。独立公网回读确认 `https://2digime.com/download/` 返回 `v0.4.0-public-alpha.2`，两条 GitHub 下载链接和两项 SHA-256 均存在，上一版标识已消失。安装包与 ZIP 的远端 HEAD 均为 HTTP 200，字节数分别为 88,812,711 与 122,837,230。
 
 ## 保留边界
 
