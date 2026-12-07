@@ -1,20 +1,22 @@
 # 03 — CURRENT PLAN
 
 **状态：** `current_authority / only_execution_plan`
-**日期：** 2026-12-06
+**日期：** 2026-12-07
 **性质：** 当前唯一执行计划。旧 roadmap、execution index、context 文首指针、01A baseline 附录中的「下一步」均不得再当 current plan。
 
 开始任何实现前读 AGENTS.md 所列四份文件。本文件只回答：现在做什么、按什么顺序、什么不准做、还有哪些未决冲突。
 
 ---
 
-## 0. 当前覆盖指针（2026-12-06）
+## 0. 当前覆盖指针（2026-12-07）
 
 **任务名：** `PRODUCT-FOUNDATION-NEXT-01`
 
 **状态：** `BATCH_1_4_SANDBOX_ENGINEERING_PASS / PUBLIC_ALPHA_0_4_0_PUBLISHED / PRODUCTION_IDENTITY_AND_PAYMENT_CLOSED`
 
 **详细计划：** [`../plans/PRODUCT-FOUNDATION-NEXT-01.md`](../plans/PRODUCT-FOUNDATION-NEXT-01.md)
+
+**2026-12-07 Owner 新指令：** 先修复“下载数字之我”只弹文件夹、用户看不到待保存文件的问题；将当前发现频道改进与已合并的 AI 连接/Anthropic 优化形成 `v0.4.0-public-alpha.2` 公开候选，并补充 GitHub README 的开源与开放内容协作倡议。本次明确授权为此提交、push、打包和发布；不授权打开生产身份、消息、付款或其它在线服务。发布后下一项产品工作是“发现”的个人算法透明、可解释、可调整，见 [`DISCOVER-PERSONAL-ALGORITHM-01.md`](../plans/DISCOVER-PERSONAL-ALGORITHM-01.md)。
 
 **开发基线：** `v0.3.1-public-alpha.1` / `3d3e6426b03c025996d5fa40e1ebd1ddff76e048`。本任务从已发布 0.3.1 源码继续小步实施；不回到冻结 legacy 工作区，也不把旧分支未提交内容作为权威。
 
