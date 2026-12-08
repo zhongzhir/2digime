@@ -80,12 +80,12 @@ test('对话发送中可以取消，取消前状态不会被第二次点击清�
     await page.locator('#chat-input').fill('请帮我写一份短周报');
     await page.locator('#btn-chat-send').click();
     await page.locator('#btn-chat-cancel').waitFor({ state: 'visible', timeout: 8_000 });
-    const sending = await page.locator('#chat-status').innerText();
-    assert.match(sending, /正在替你做/);
+    const sending = await page.locator('[data-talk-doing]').innerText();
+    assert.match(sending, /正在理解你的请求/);
     assert.equal(await page.locator('#btn-chat-send').isDisabled(), true);
     await page.locator('#btn-chat-send').click({ force: true });
-    const still = await page.locator('#chat-status').innerText();
-    assert.match(still, /正在替你做/);
+    const still = await page.locator('[data-talk-doing]').innerText();
+    assert.match(still, /正在理解你的请求/);
     assert.equal(await page.locator('#btn-chat-cancel').isVisible(), true);
     await page.locator('#btn-chat-cancel').click();
     await page.locator('#chat-status', { hasText: '已取消' }).waitFor({ timeout: 8_000 });

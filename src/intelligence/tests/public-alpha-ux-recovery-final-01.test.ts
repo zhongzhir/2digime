@@ -140,6 +140,17 @@ test('SMOKE D：附件 UI 文案为添加文件/文件夹（HTML）', async () =
   assert.equal(/这次一起看的文件/.test(html), false);
   assert.equal(/文件和文件夹都是这次对话的上下文/.test(html), false);
   assert.match(html, /Enter 发送 · Shift \+ Enter 换行/);
+  assert.match(html, /aria-describedby="chat-composer-hint"/);
+  assert.match(html, /id="chat-composer-hint"/);
+});
+
+test('输入区：快捷键提示仅在输入为空且未发送时占位', async () => {
+  const css = await fs.readFile(
+    path.resolve(__dirname, '../../../electron/renderer/public-trial.css'),
+    'utf8',
+  );
+  assert.match(css, /#chat-input:not\(:placeholder-shown\)/);
+  assert.match(css, /#btn-chat-send:disabled/);
 });
 
 test('SMOKE E：file doing regression 磁盘 + final', async () => {

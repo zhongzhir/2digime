@@ -455,11 +455,11 @@
               </details>
               <div class="field talk-composer-field">
                 <label for="chat-input">告诉兔机米</label>
-                <textarea id="chat-input" rows="1" placeholder="想做什么、学习什么，或把工作交给我…"></textarea>
+                <textarea id="chat-input" rows="1" aria-describedby="chat-composer-hint" placeholder="想做什么、学习什么，或把工作交给我…"></textarea>
               </div>
             </div>
             <div class="row composer-actions">
-              <p class="composer-hint">Enter 发送 · Shift + Enter 换行</p>
+              <p id="chat-composer-hint" class="composer-hint">Enter 发送 · Shift + Enter 换行</p>
               <button type="button" id="btn-chat-send" class="primary">发送</button>
               <button type="button" id="btn-chat-cancel" class="ghost" hidden>取消</button>
               <button type="button" id="btn-chat-retry" class="ghost" hidden>重试回复</button>

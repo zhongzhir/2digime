@@ -258,6 +258,8 @@ input[type=checkbox], input[type=radio] { width: auto; flex: none; }
 }
 .folder-access-dialog p { margin: 0 0 8px; }
 .composer-hint { margin-right: auto; color: var(--muted); font-size: 12px; }
+.chat-composer:has(#chat-input:not(:placeholder-shown)) .composer-hint,
+.chat-composer:has(#btn-chat-send:disabled) .composer-hint { display: none; }
 .talk-connect-ai-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 8px; min-height: 0; }
 .talk-connect-ai-row #chat-status { margin: 0; flex: 1 1 auto; }
 #chat-status:empty { display: none; }

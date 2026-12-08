@@ -16,7 +16,11 @@ test('对话延迟：显示处理中并可取消；迟到回复不插入', { tim
   const { page } = harness;
   try {
     await skipWelcomeAndEnterShell(page);
+    await page.setViewportSize({ width: 1280, height: 820 });
+    const composerHint = page.locator('#chat-composer-hint');
+    assert.equal(await composerHint.isVisible(), true);
     await page.locator('#chat-input').fill('延迟回复探测句');
+    await composerHint.waitFor({ state: 'hidden' });
     await page.locator('#btn-chat-send').click();
     await page.waitForTimeout(1200);
     const waiting = (await page.evaluate(`(() => {
@@ -33,11 +37,12 @@ test('对话延迟：显示处理中并可取消；迟到回复不插入', { tim
     })()`)) as { sendDisabled: boolean; cancelVisible: boolean; status: string; doing: string };
     assert.equal(waiting.sendDisabled, true);
     assert.equal(waiting.cancelVisible, true);
-    assert.match(String(waiting.status + waiting.doing), /正在替你做|正在查看结果|正在处理/);
+    assert.match(String(waiting.status + waiting.doing), /正在理解你的请求|正在搜索公开来源|正在读取来源正文|正在整理结果/);
     assert.equal(/runtime|provider|executor|IPC|Codex|OpenCode/i.test(waiting.status + waiting.doing), false);
 
     await page.locator('#btn-chat-cancel').click();
     await page.waitForTimeout(400);
+    await composerHint.waitFor({ state: 'visible' });
     const afterCancel = await page.locator('#chat-status').innerText();
     assert.match(afterCancel, /取消/);
     const before = await page.locator('#chat-turns').innerText();

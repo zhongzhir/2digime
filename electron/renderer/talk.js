@@ -7,7 +7,7 @@
   const pendingPaths = [];
   let contentContext = null;
   const TALK_TIMEOUT_NOTICE = '请求超时，模型在限定时间内没有返回。可重试。';
-  const DOING_TEXT = '正在替你做';
+  const DEFAULT_PROGRESS_TEXT = '正在理解你的请求';
   let sendGeneration = 0;
   let viewEpoch = 0;
   let sending = false;
@@ -578,9 +578,12 @@
       if (pendingDate && pendingDate !== currentDate) appendDateDivider(list, pendingDate);
       list.appendChild(createTurnElement({ role: 'user', text: pending.userText, at: pendingAt }));
       if (!pending.failed) {
-        const wait = createTurnElement({ role: 'assistant', text: pending.doingText || DOING_TEXT, at: pendingAt });
+        const wait = createTurnElement({ role: 'assistant', text: pending.doingText || DEFAULT_PROGRESS_TEXT, at: pendingAt });
         wait.classList.add('talk-processing');
         wait.setAttribute('data-talk-processing', '1');
+        wait.setAttribute('role', 'status');
+        wait.setAttribute('aria-live', 'polite');
+        wait.setAttribute('aria-label', '当前进度');
         const waitText = wait.querySelector('.chat-text');
         waitText.setAttribute('data-talk-doing', '1');
         list.appendChild(wait);
@@ -622,7 +625,6 @@
       const text = progressText(String(event.stage || ''));
       if (!text) return;
       setDoingText(text);
-      setNotice(text);
     });
   }
 
@@ -709,14 +711,14 @@
     const epoch = viewEpoch;
     const generation = ++sendGeneration;
     sending = true;
-    setNotice(DOING_TEXT);
+    setNotice('');
     setCancelVisible(true);
     if (send) send.disabled = true;
     const pendingText =
       paths.length && trimmed
         ? `${trimmed}\n\n（${paths.map(basename).join('、')}）`
         : trimmed;
-    renderView(lastView, { userText: pendingText, doingText: DOING_TEXT });
+    renderView(lastView, { userText: pendingText, doingText: DEFAULT_PROGRESS_TEXT });
     let watchdog = 0;
     try {
     const payload = { text: contentContext && contentContext.contentIds ? trimmed : withContentContext(trimmed), requestId: 'talk_' + generation };
