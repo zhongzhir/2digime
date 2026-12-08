@@ -266,12 +266,15 @@ export async function exportPortableDigitalSelfPackage(input: {
   identity: SubjectIdentity;
   digitalSelf: DigitalSelf;
   authorizationReferences: DigitalSelfAuthorizationReference[];
-  targetDir: string;
+  targetDir?: string;
+  /** 来自系统保存对话框的明确文件位置；保留 targetDir 兼容非界面调用。 */
+  targetPath?: string;
   exportedAt: string;
 }): Promise<{ filePath: string; preview: PortableDigitalSelfPreview }> {
-  const targetDir = path.resolve(input.targetDir);
+  const requestedPath = String(input.targetPath || '').trim();
+  const targetDir = path.resolve(requestedPath ? path.dirname(requestedPath) : String(input.targetDir || ''));
   const stat = await fs.stat(targetDir);
-  if (!stat.isDirectory()) throw new Error('请选择一个用于保存数据包的文件夹。');
+  if (!stat.isDirectory()) throw new Error('请选择一个有效的数据包保存位置。');
   if (input.digitalSelf.subjectId !== input.subjectId) throw new Error('当前数字之我的主体标识不一致。');
   const payload: PortableDigitalSelfPayload = {
     format: DIGITAL_SELF_PACKAGE_FORMAT,
@@ -298,8 +301,13 @@ export async function exportPortableDigitalSelfPackage(input: {
     },
   };
   const validated = validatePackage(pkg);
-  const filePath = await availableExportPath(targetDir, input.exportedAt);
-  await atomicWriteFile(filePath, `${JSON.stringify(validated, null, 2)}\n`, { allowUnlinkFallback: false });
+  const filePath = requestedPath
+    ? path.resolve(/\.json$/i.test(requestedPath) ? requestedPath : `${requestedPath}.json`)
+    : await availableExportPath(targetDir, input.exportedAt);
+  await atomicWriteFile(filePath, `${JSON.stringify(validated, null, 2)}\n`, {
+    // 精确文件位置来自系统保存对话框；用户确认覆盖时允许 Windows 完成替换。
+    allowUnlinkFallback: requestedPath ? true : false,
+  });
   return { filePath, preview: previewPortableDigitalSelfPackage(validated) };
 }
 

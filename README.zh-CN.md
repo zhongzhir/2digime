@@ -15,18 +15,18 @@
 
 **优先下载 Windows Installer；ZIP 便携版为补充。**
 
-1. 从 [GitHub Releases](https://github.com/zhongzhir/2digime/releases/tag/v0.1.0-public-alpha.1) 下载  
-   - **优先：** [`tujimi-0.1.0-public-alpha-win-x64-setup.exe`](https://github.com/zhongzhir/2digime/releases/download/v0.1.0-public-alpha.1/tujimi-0.1.0-public-alpha-win-x64-setup.exe)（Installer；已验证包身份：`兔机米-0.1.0-public-alpha-win-x64-setup.exe`）  
-   - **补充：** [`tujimi-0.1.0-public-alpha-win-x64.zip`](https://github.com/zhongzhir/2digime/releases/download/v0.1.0-public-alpha.1/tujimi-0.1.0-public-alpha-win-x64.zip)（Portable；已验证包身份：`兔机米-0.1.0-public-alpha-win-x64.zip`）  
+1. 从 [GitHub Releases](https://github.com/zhongzhir/2digime/releases/tag/v0.4.0-public-alpha.2) 下载
+   - **优先：** [`tujimi-0.4.0-public-alpha-win-x64-setup.exe`](https://github.com/zhongzhir/2digime/releases/download/v0.4.0-public-alpha.2/tujimi-0.4.0-public-alpha-win-x64-setup.exe)（Installer；已验证包身份：`兔机米-0.4.0-public-alpha-win-x64-setup.exe`）
+   - **补充：** [`tujimi-0.4.0-public-alpha-win-x64.zip`](https://github.com/zhongzhir/2digime/releases/download/v0.4.0-public-alpha.2/tujimi-0.4.0-public-alpha-win-x64.zip)（Portable；已验证包身份：`兔机米-0.4.0-public-alpha-win-x64.zip`）
 2. Installer：双击安装后，从桌面或开始菜单打开「兔机米」。ZIP：解压后运行 `兔机米.exe`。  
-3. 进入「与兔机米」可先浏览；未连接 AI 时发送消息会出现提示，并可点「连接 AI」进入设置。  
-4. 在「设置」中连接支持的 AI 后，直接告诉它你想做什么。  
-5. 需要处理本地资料时，使用「添加文件 / 添加文件夹」。
+3. 进入「对话」开始使用；未连接 AI 时发送消息会出现提示，并可点「连接 AI」。
+4. 在「我的」中连接支持的 AI 后，直接告诉它你想做什么。
+5. 需要处理本地资料时，使用对话输入框旁的「＋」。
 
 普通试用说明：[PUBLIC-ALPHA.md](PUBLIC-ALPHA.md)
 
-**Installer SHA256：** `7cb6c4c6d340c624cf35b4b06dc3fb34bd04c654cd2469b81f5793ebe905a492`  
-**Portable ZIP SHA256：** `05cd3c0798e3ec413cd722faa66a3050bfb3e928c369e336bacfbf9ec26d15b7`
+**Installer SHA256：** `a95e0393aa51dcc242774a9048bff030c0310c7d0fe1431a9b5ef00d73be81fd`
+**Portable ZIP SHA256：** `d7cd57cf0e6229d64f025df42a7731beed158ad8bd900cf0469909b82c2574ef`
 
 当前包 **尚未完成代码签名**，Windows 可能显示未知发布者提示。请只在文件来自本项目官方 Releases、且你信任该来源时继续。
 
@@ -69,6 +69,16 @@
 ### 连接世界
 
 长期方向是：每个 2digime 都可以成为属于真人的智能网络节点；选择权留在你自己的数字之我。当前 Alpha 已有 **最小** 内容闭环（中立目录 → 你自己的兔机米决定是否呈现）。**公开 Web 是默认可发现范围**；发现走成熟搜索和标准 Feed / sitemap / 页面 metadata。**没有**开放完整内容 Feed 产品、关注 / 订阅网络、交易或支付。
+
+---
+
+## 一起建设真正属于人的数字之我
+
+我们热情邀请开发者、研究者、设计者与内容生产者共同建设 2digime。正如 2digime.com 的[《个人 AI 助理产业研究报告》](https://2digime.com/news/personal-ai-assistant-industry-report-2026/)所分析的，个人 AI 的竞争最终不只是谁能完成更多任务，而是谁掌握一个人的长期上下文、授权关系与代理权。当 AI 越来越了解我们的工作、关系、兴趣和目标，也越来越能够代替我们行动时，最重要的问题会变成：这个数字代理究竟属于谁？我们希望答案不是某个平台、某一家模型公司或某个不可迁移的账户，而是用户本人。数字之我应当默认私有、平台中立、可解释、可纠正、可撤销、可审计、可迁移；它可以自由调用当下最合适的模型、Agent、Skill 与工具，却不会因此失去人的主体性。
+
+如果你是开发者，欢迎贡献更可靠的本地数据层、跨模型连接、Agent 与工具适配、权限和审计、数据迁移、内容发现、多媒体消费、移动端、安全测试与无障碍体验。我们尤其需要能够把复杂技术变成普通人真正可控体验的伙伴，而不是再造一个把用户锁在中心平台里的万能助手。无论是一处小修复、一项标准兼容、一个新的专业能力，还是对产品原则的严肃挑战，都可能帮助个人在 AI 世界中保有自己的位置。
+
+如果你是作者、媒体、播客、视频创作者、艺术家、教育者或独立网站经营者，也诚挚邀请你把适合公开传播的内容发布到开放网络，并在尊重版权、授权、付费和隐私边界的前提下，让 AI 可以发现和理解它。清晰的原文页面、RSS/Atom、sitemap、canonical、schema.org、oEmbed、Media RSS 和稳定的内容说明，都能帮助个人 Agent 把真正相关的作品带给合适的人。随着个人 Agent 生态扩大并逐渐成熟，它们可能形成一个不同于传统搜索和信息流的新内容消费市场：选择权由每个人自己的算法掌握，生产者凭质量、价值与可信来源触达读者，并通过订阅、购买、授权、赞助或新的 Agent 交易方式获得更多收益。让我们一起建设一个既增强 AI 能力、又把控制权和长期价值还给人的开放生态。
 
 ---
 

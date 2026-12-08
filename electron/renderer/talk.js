@@ -3,7 +3,6 @@
  * 对话：统一产品表面。只投影 talk 命令。
  */
 (function () {
-  const rendererScriptUrl = document.currentScript && document.currentScript.src;
   const pendingPaths = [];
   let contentContext = null;
   const TALK_TIMEOUT_NOTICE = '请求超时，模型在限定时间内没有返回。可重试。';
@@ -403,23 +402,11 @@
       ? 'chat-turn chat-turn-automation'
       : isUser ? 'chat-turn chat-turn-user' : 'chat-turn chat-turn-assistant';
 
-    const avatar = isUser ? document.createElement('span') : document.createElement('img');
-    avatar.className = isUser ? 'talk-avatar talk-avatar-user ui-icon' : 'talk-avatar talk-avatar-assistant';
-    if (isUser) {
-      avatar.textContent = '\uE77B';
-      avatar.setAttribute('aria-hidden', 'true');
-    } else {
-      avatar.src = new URL('assets/brand-mark.svg', rendererScriptUrl || document.baseURI).href;
-      avatar.alt = '';
-      avatar.setAttribute('aria-hidden', 'true');
-    }
-    li.appendChild(avatar);
-
     const meta = document.createElement('div');
     meta.className = 'talk-turn-meta';
     const role = document.createElement('p');
     role.className = 'talk-role';
-    role.textContent = isAutomation ? '自动化' : isUser ? '你' : assistantRoleName;
+    role.textContent = isAutomation ? '自动化' : isUser ? '我' : assistantRoleName;
     meta.appendChild(role);
     const time = turnTime(turn.at);
     if (time) {

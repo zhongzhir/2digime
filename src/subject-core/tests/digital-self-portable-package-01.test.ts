@@ -52,8 +52,10 @@ test('数字之我导出包含可核验清单，并可恢复到另一隔离主�
   await fs.mkdir(evidenceDir, { recursive: true });
   await fs.writeFile(path.join(evidenceDir, 'evidence-a.txt'), '我现在主要在做 A 项目', 'utf8');
 
-  const exported = await runtime.digitalSelf({ action: 'export', targetDir: exportDir });
+  const exactExportPath = path.join(exportDir, '我的数字之我.json');
+  const exported = await runtime.digitalSelf({ action: 'export', targetPath: exactExportPath });
   assert.ok(exported.exportPath);
+  assert.equal(exported.exportPath, exactExportPath);
   assert.equal(exported.portability?.factCount, 1);
   assert.equal(exported.portability?.evidenceCount, 1);
   const inspected = await inspectPortableDigitalSelfPackage(exported.exportPath!);

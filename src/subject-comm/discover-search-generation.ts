@@ -283,6 +283,49 @@ export function mergeIntentViews(current: DiscoverView, incoming: DiscoverView):
   };
 }
 
+function latestPublishedMs(cards: DiscoverCard[]): number | null {
+  const values = cards
+    .map((card) => Date.parse(String(card.publishedAt || '')))
+    .filter((value) => Number.isFinite(value));
+  return values.length ? Math.max(...values) : null;
+}
+
+/**
+ * A terminal personal-feed result must not erase a newer provisional batch that was already shown.
+ * This only reconciles two results from the same request; it does not persist another feed authority.
+ */
+export function settlePersonalReplenishView(
+  provisional: DiscoverView,
+  terminal: DiscoverView,
+): DiscoverView {
+  if (provisional.feedMode === 'intent' || terminal.feedMode === 'intent') return terminal;
+  const currentCards = provisional.cards || [];
+  const terminalCards = terminal.cards || [];
+  if (!currentCards.length) return terminal;
+  const currentLatest = latestPublishedMs(currentCards);
+  const terminalLatest = latestPublishedMs(terminalCards);
+  const terminalRegressed =
+    !terminalCards.length ||
+    (currentLatest !== null && (terminalLatest === null || terminalLatest < currentLatest));
+  if (!terminalRegressed) return terminal;
+  const cards = mergeCardLists(currentCards, terminalCards).slice(
+    0,
+    Math.max(currentCards.length, terminalCards.length),
+  );
+  return {
+    ...terminal,
+    cards,
+    relatedCards: mergeCardLists(provisional.relatedCards || [], terminal.relatedCards || []),
+    ...(provisional.reasonCode || terminal.reasonCode
+      ? { reasonCode: provisional.reasonCode || terminal.reasonCode }
+      : {}),
+    replenishing: false,
+    ...(terminal.searchGenerationId || provisional.searchGenerationId
+      ? { searchGenerationId: terminal.searchGenerationId || provisional.searchGenerationId }
+      : {}),
+  };
+}
+
 export function audioPlaybackKind(card: DiscoverCard): 'direct_playable' | 'source_only' | 'not_audio' {
   if (String(card.contentType || '') !== 'audio') return 'not_audio';
   const httpsMedia = /^https:\/\//i.test(String(card.mediaUrl || ''));

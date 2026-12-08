@@ -142,14 +142,16 @@ test('Discover renderer bounds first response and does not recursively drain pag
   assert.match(personalFeed, /input\.mode === 'prefetch' \? MAX_FEED :/);
 });
 
-test('Discover renderer labels older content and uses an aligned card grid', async () => {
+test('Discover renderer labels older content and uses content-first editorial rows', async () => {
   const renderer = await fs.readFile(path.join(process.cwd(), 'electron/renderer/content-discover.js'), 'utf8');
   const css = await fs.readFile(path.join(process.cwd(), 'electron/renderer/public-trial.css'), 'utf8');
 
   assert.match(renderer, /function contentAgeLabel\(card\)/);
   assert.match(renderer, /较早内容/);
   assert.doesNotMatch(renderer, /WATERFALL_ROW_PX|placeWaterfallCard|waterfallObserver/);
-  assert.match(css, /\.content-discover-list[^}]*align-items:\s*stretch/);
-  assert.match(css, /\.content-discover-card[^}]*height:\s*100%[^}]*display:\s*flex/);
-  assert.match(css, /\.content-discover-actions[^}]*margin-top:\s*auto/);
+  assert.match(css, /\.content-discover-list[^}]*display:\s*block/);
+  assert.match(css, /\.content-discover-card[^}]*display:\s*grid/);
+  assert.match(css, /\.content-discover-card[^}]*border-top:\s*1px solid var\(--line\)/);
+  assert.match(css, /\.content-discover-card:first-child[^}]*border-top:\s*0/);
+  assert.match(css, /\.content-discover-actions[^}]*grid-column:\s*2/);
 });

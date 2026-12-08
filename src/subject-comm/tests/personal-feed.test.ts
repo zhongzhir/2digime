@@ -10,6 +10,7 @@ import {
   diverseFeedCandidates,
   ensurePersonalFeed,
   personalFeedCachePath,
+  proposeDiscoveryIntents,
 } from '../personal-feed';
 import { FEED_01_SEED_ITEMS } from './subject-network-feed-01-seed';
 import { laterCards, listLaterItems, saveLaterItem } from '../later-items';
@@ -85,6 +86,22 @@ test('discoveryIntentsFromModelText keeps short topical queries', () => {
   assert.equal(discoveryIntentsFromModelText('{"intents":[{"searchQuery":"x"}]}').length, 0);
 });
 
+test('default discovery brief supports both learning and entertainment without fixed channels', async () => {
+  let prompt = '';
+  await proposeDiscoveryIntents({
+    selfContext: '用户既会学习新知识，也会看电影、听音乐和旅行放松。',
+    chatComplete: async ({ messages }) => {
+      prompt = messages.map((row) => String(row.content || '')).join('\n');
+      return { text: '{"intents":[]}' };
+    },
+    model: { baseUrl: 'http://127.0.0.1', model: 'stub' },
+    now: NOW,
+  });
+  assert.match(prompt, /学习、知识、影视、音乐、游戏、旅行/);
+  assert.match(prompt, /不要.*把整批都变成工作内容/);
+  assert.match(prompt, /不要写成固定栏目表/);
+});
+
 test('open Discover replays a fresh local feed without searching', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dm-feed-cache-'));
   const items = FEED_01_SEED_ITEMS.slice(0, 6);
@@ -129,6 +146,35 @@ test('open Discover replays a fresh local feed without searching', async () => {
     second.view.cards.map((row) => row.itemId),
     first.view.cards.map((row) => row.itemId),
   );
+});
+
+test('open Discover never waits for public catalogs when local supply is empty', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dm-feed-open-fast-'));
+  let networkCalls = 0;
+  let reloadCalls = 0;
+  const result = await ensurePersonalFeed({
+    packageRoot: root,
+    digitalSelf: selfOf('subj_a'),
+    items: [],
+    preferences: [],
+    feedbackFile: path.join(root, 'content', 'network-content-feedback.jsonl'),
+    networking: 'AVAILABLE',
+    fetchOpenMedia: (async () => {
+      networkCalls += 1;
+      throw new Error('open must not wait for network');
+    }) as never,
+    reloadItems: async () => {
+      reloadCalls += 1;
+      return [];
+    },
+    mode: 'open',
+    now: NOW,
+  });
+  assert.equal(networkCalls, 0);
+  assert.equal(reloadCalls, 0);
+  assert.equal(result.view.cards.length, 0);
+  assert.equal(result.view.replenishing, true, 'network supply should continue only after the first response');
+  assert.equal((result.view.supplyTrace || []).some((row) => row.event === 'CATALOG_START'), false);
 });
 
 test('open Discover replaces a stale full-screen cache with newer directory content', async () => {
@@ -214,6 +260,75 @@ test('open Discover replaces a stale full-screen cache with newer directory cont
   });
   assert.equal(reopenedFourDaysLater.view.replenishing, true);
   assert.match(reopenedFourDaysLater.view.notice, /正在检查更新.*11月23日/);
+});
+
+test('catalog preview becomes the reusable visible view before slow ranking finishes', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dm-feed-catalog-visible-'));
+  const makeDated = (itemId: string, publishedAt: string) => {
+    const checked = validateNetworkItem({
+      schemaVersion: 1,
+      itemId,
+      publisherSubjectId: `pub_${itemId}`,
+      publisherDisplayName: `来源 ${itemId}`,
+      kind: 'content',
+      createdAt: publishedAt,
+      visibility: 'public',
+      content: {
+        title: `内容 ${itemId}`,
+        text: `这是 ${itemId} 的正文摘要。`,
+        url: `https://example.com/${itemId}`,
+        contentType: 'article',
+        publishedAt,
+      },
+      provenance: { origin: 'publisher', actor: 'owner', statedAt: publishedAt, via: 'feed' },
+    });
+    if (!checked.ok) throw new Error(checked.reason);
+    return checked.item;
+  };
+  const old = Array.from({ length: 6 }, (_, index) =>
+    makeDated(`ni_dec1_${index + 1}`, `2026-12-01T0${index}:00:00.000Z`),
+  );
+  const fresh = Array.from({ length: 6 }, (_, index) =>
+    makeDated(`ni_dec6_${index + 1}`, `2026-12-06T0${index}:00:00.000Z`),
+  );
+  await fs.mkdir(path.dirname(personalFeedCachePath(root)), { recursive: true });
+  await fs.writeFile(
+    personalFeedCachePath(root),
+    `${JSON.stringify({
+      version: 1,
+      personal: { itemIds: old.map((item) => item.itemId), generatedAt: '2026-12-01T08:00:00.000Z', mode: 'personal' },
+      lastView: { itemIds: old.map((item) => item.itemId), generatedAt: '2026-12-01T08:00:00.000Z', mode: 'personal' },
+    }, null, 2)}\n`,
+  );
+
+  const preview = await ensurePersonalFeed({
+    packageRoot: root,
+    digitalSelf: selfOf('subj_catalog_visible'),
+    items: [...old, ...fresh],
+    preferences: [],
+    feedbackFile: path.join(root, 'content', 'network-content-feedback.jsonl'),
+    networking: 'DISABLED',
+    mode: 'replenish',
+    supplyPhase: 'catalog',
+    now: '2026-12-06T12:00:00.000Z',
+  });
+  assert.equal(preview.view.cards.some((card) => card.itemId.startsWith('ni_dec6_')), true);
+
+  const reused = await ensurePersonalFeed({
+    packageRoot: root,
+    digitalSelf: selfOf('subj_catalog_visible'),
+    items: [...old, ...fresh],
+    preferences: [],
+    feedbackFile: path.join(root, 'content', 'network-content-feedback.jsonl'),
+    networking: 'DISABLED',
+    mode: 'reuse',
+    now: '2026-12-06T12:01:30.000Z',
+  });
+  assert.deepEqual(
+    reused.view.cards.map((card) => card.itemId),
+    preview.view.cards.map((card) => card.itemId),
+  );
+  assert.equal(reused.view.cards[0]?.itemId.startsWith('ni_dec6_'), true);
 });
 
 test('non-consumable directory still replenishes; search failure keeps the previous feed', async () => {
@@ -369,7 +484,7 @@ test('search queries come from the model, not a hardcoded fallback or Digital Se
   assert.deepEqual(silent, []);
 });
 
-test('cold open ingests catalog before return, not after more', async () => {
+test('cold open returns immediately, then catalog replenish fills the first page', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dm-feed-cold-'));
   const queries: string[] = [];
   const stored: NetworkItem[] = [];
@@ -408,11 +523,11 @@ test('cold open ingests catalog before return, not after more', async () => {
     mode: 'open',
     now: NOW,
   });
-  assert.ok(opened.view.cards.length >= 1);
-  assert.equal(opened.view.cards[0]?.url, 'https://example.org/fusion-open');
-  assert.equal(opened.reasonCode, 'REPLENISHED');
+  assert.equal(opened.view.cards.length, 0);
+  assert.equal(opened.view.replenishing, true);
+  assert.equal(opened.reasonCode, 'DIRECTORY_EMPTY');
   assert.equal(queries.length, 0);
-  assert.equal((opened.view.supplyTrace || []).some((row) => row.event === 'FIRST_CARD_VISIBLE'), true);
+  assert.equal(stored.length, 0, 'cold open must not wait for catalog ingestion');
 
   const filled = await ensurePersonalFeed({
     packageRoot: root,
@@ -434,6 +549,7 @@ test('cold open ingests catalog before return, not after more', async () => {
     reloadItems: async () => stored,
     getItem: async (itemId) => stored.find((row) => row.itemId === itemId),
     mode: 'replenish',
+    supplyPhase: 'catalog',
     now: NOW,
   });
   assert.ok(filled.view.cards.length >= 1);
@@ -521,8 +637,28 @@ test('zero-key Discover lists open catalog without a model and does not ask for 
     mode: 'open',
     now: NOW,
   });
-  assert.ok(opened.view.cards.length >= 1, 'first screen must show catalog without more');
-  assert.equal(/API Key|请配置|连接 AI/.test(opened.view.notice || ''), false);
+  assert.equal(opened.view.cards.length, 0, 'cold open should return before catalog network work');
+  assert.equal(opened.view.replenishing, true);
+  assert.equal(stored.length, 0);
+  const filled = await ensurePersonalFeed({
+    packageRoot: root,
+    digitalSelf: selfOf('subj_a'),
+    items: [],
+    preferences: [],
+    feedbackFile: path.join(root, 'content', 'network-content-feedback.jsonl'),
+    networking: 'AVAILABLE',
+    fetchOpenMedia,
+    putNetworkItem: async (item) => {
+      stored.push(item);
+    },
+    reloadItems: async () => stored,
+    getItem: async (itemId) => stored.find((row) => row.itemId === itemId),
+    mode: 'replenish',
+    supplyPhase: 'catalog',
+    now: NOW,
+  });
+  assert.ok(filled.view.cards.length >= 1, 'background catalog phase should fill the first page without a model');
+  assert.equal(/API Key|请配置|连接 AI/.test(filled.view.notice || ''), false);
   assert.equal(JSON.stringify(stored).includes('preferencevector'), false);
 });
 
@@ -587,8 +723,28 @@ test('zero-key catalog ingestion resumes the persisted Internet Archive cursor',
     now: NOW,
   });
 
+  assert.deepEqual(requestedPages, []);
+  assert.equal(opened.view.cards.length, 0);
+  assert.equal(opened.view.replenishing, true);
+  const filled = await ensurePersonalFeed({
+    packageRoot: root,
+    digitalSelf: selfOf('subj_archive_cursor'),
+    items: [],
+    preferences: [],
+    feedbackFile: path.join(root, 'content', 'network-content-feedback.jsonl'),
+    networking: 'AVAILABLE',
+    fetchOpenMedia,
+    putNetworkItem: async (item) => {
+      stored.push(item);
+    },
+    reloadItems: async () => stored,
+    getItem: async (itemId) => stored.find((item) => item.itemId === itemId),
+    mode: 'replenish',
+    supplyPhase: 'catalog',
+    now: NOW,
+  });
   assert.deepEqual(requestedPages, ['2', '2']);
-  assert.equal(opened.view.cards.length > 0, true);
+  assert.equal(filled.view.cards.length > 0, true);
   const after = await ensureContentSourcePortfolio(root, NOW);
   assert.equal(after.find((source) => source.id === 'internet-archive')?.cursor, 'internet-archive:page:3');
 });

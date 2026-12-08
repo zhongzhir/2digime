@@ -225,6 +225,7 @@ import {
   createSearchGenerationId,
   mergeIntentViews,
   mergeSeekCardSets,
+  settlePersonalReplenishView,
   settleBackgroundSeek,
 } from '../subject-comm/discover-search-generation';
 import {
@@ -647,7 +648,8 @@ export class DigitalMeRuntime {
     if (input.action === 'export') {
       const pkg = this.subject.requireActive();
       const targetDir = String(input.targetDir || '').trim();
-      if (!targetDir) throw new Error('请选择保存数字之我数据包的文件夹。');
+      const targetPath = String(input.targetPath || '').trim();
+      if (!targetDir && !targetPath) throw new Error('请选择数字之我数据包的保存位置。');
       const digitalSelf = await readDigitalSelf(pkg.rootDir, pkg.id, nowIso());
       const grants = await listActiveFilesystemGrants(pkg.rootDir);
       const exported = await exportPortableDigitalSelfPackage({
@@ -660,7 +662,8 @@ export class DigitalMeRuntime {
           kind: 'local-filesystem' as const,
           grantedAt: grant.grantedAt,
         })),
-        targetDir,
+        ...(targetDir ? { targetDir } : {}),
+        ...(targetPath ? { targetPath } : {}),
         exportedAt: nowIso(),
       });
       return {
@@ -1586,11 +1589,18 @@ export class DigitalMeRuntime {
         if (requested && gen && requested !== this.currentSearchGenerationId) {
           return this.currentSearchOrPersonal(packageRoot, subjectId, relayUrl, 'reuse');
         }
-        this.pendingPersonal = this.runContentDiscover(packageRoot, subjectId, relayUrl, 'replenish', 'full');
+        this.pendingPersonal = this.runContentDiscover(
+          packageRoot,
+          subjectId,
+          relayUrl,
+          'replenish',
+          'full',
+        ).then((full) => settlePersonalReplenishView(fast, full));
         return this.stampSearchGeneration({ ...fast, replenishing: true });
       }
-      const full = await this.pendingPersonal;
-      if (this.pendingPersonal) this.pendingPersonal = null;
+      const pending = this.pendingPersonal;
+      const full = await pending;
+      if (this.pendingPersonal === pending) this.pendingPersonal = null;
       if (requested && this.currentSearchGenerationId && requested !== this.currentSearchGenerationId) {
         return this.currentSearchOrPersonal(packageRoot, subjectId, relayUrl, 'reuse');
       }
@@ -2340,12 +2350,12 @@ export class DigitalMeRuntime {
     const searchedQueries = new Set<string>();
     // 最多两轮搜索：第一轮发现具体对象，第二轮可并行补搜少量对象的入口。
     // 次数上限防止工具循环失控；真实配额仍由 Relay 统一执行。
-    const MAX_SEARCH_CALLS = 4;
-    const MAX_READ_CALLS = 8;
+    const MAX_SEARCH_CALLS = 2;
+    const MAX_READ_CALLS = 6;
     // search → read → optional补搜 → read → present 至少需要 5 轮；模型在一次失败工具调用后
     // 还需要一轮纠正。8 轮只给结构化收口余量，不扩大搜索/读取配额。
-    const MAX_TOOL_ROUNDS = 8;
-    const MAX_CANDIDATES = 30;
+    const MAX_TOOL_ROUNDS = 6;
+    const MAX_CANDIDATES = 16;
     let delivery: Delivery | null = null;
     let emptyDeliveryChecked = false;
 
@@ -2631,7 +2641,7 @@ export class DigitalMeRuntime {
           tools,
           toolChoice: 'auto',
           temperature: 0.2,
-          maxTokens: 4096,
+          maxTokens: 3072,
           timeoutMs: Math.min(remainingMs(), 30_000),
           deadlineAt,
           stage: 'discover.unified_chat',
@@ -2952,11 +2962,13 @@ export class DigitalMeRuntime {
         stopped,
         networkCode: classifySearchFailure(error),
       });
+      // 主链已经失败或被截止时不再追加一次模型解释调用；这会延长空结果等待，
+      // 限流时还会重复失败。界面保留原推荐，并给用户直接重试或返回推荐的动作。
       const responseText = stopped && signal.reason === 'superseded'
         ? ''
-        : await this.explainSeekWithoutLiveResults(query, signal);
+        : '这次搜索没有在可用时间内完成。你可以重新搜索，或者先继续看原来的推荐。';
       return commitView(base(
-        stopped ? '这次查找已停止。' : '推荐主链调用失败；未退回旧候选链。',
+        stopped ? '这次查找已停止。' : '这次没有完成搜索，原来的推荐仍然保留。',
         responseText ? { responseText, searchUsage: usage } : { searchUsage: usage },
       ));
     } finally {
