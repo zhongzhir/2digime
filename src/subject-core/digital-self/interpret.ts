@@ -15,7 +15,7 @@ export type DigitalSelfChatFn = (input: {
 
 const SYSTEM = `你在帮助 2digime 理解「用户本人」。只判断与用户本人有关的信息。
 返回一个 JSON 对象，不要markdown。形状：
-{"understandings":[{"text":"用第一人称以外的客观短句描述这条理解","facet":"about_me|goals|preferences|boundaries|context","aboutUser":true,"origin":"user_statement|material|inference","excerpt":"原文摘录","lasting":true,"scope":"self","isCoreIdentity":false,"isSensitive":false,"isMajorGoal":false,"isBoundary":false,"mustAsk":false,"mergeWithId":null,"conflictsWithId":null,"replacesId":null}],"notice":"","goalUpdate":null}
+{"understandings":[{"text":"用第一人称以外的客观短句描述这条理解","facet":"about_me|goals|preferences|boundaries|context","aboutUser":true,"origin":"user_statement|material|inference","materialRef":null,"materialName":null,"excerpt":"原文摘录","lasting":true,"scope":"self","isCoreIdentity":false,"isSensitive":false,"isMajorGoal":false,"isBoundary":false,"mustAsk":false,"mergeWithId":null,"conflictsWithId":null,"replacesId":null}],"notice":"","goalUpdate":null}
 
 规则：
 - lasting 必须给出。资料里属于用户本人、会持续存在的主体事实 lasting=true；本轮具体要做的事、一次性任务、这次想要的成品、临时安排 lasting=false，且不要写入 understandings。
@@ -25,6 +25,7 @@ const SYSTEM = `你在帮助 2digime 理解「用户本人」。只判断与用�
 - 你看到的是完整资料或原话。资料中属于用户本人、可持续使用的主体信息，都应写成各自独立的理解。不要做摘要式挑选，不要只保留若干重点，不要概括成用户画像而漏掉资料里已经写明的本人事实。
 - 资料里的无关内容、百科、他人不要写成用户事实。
 - import 模式中的内容一律是“外部材料”：即使材料用“我”来写，或由另一个 AI 总结，也不能当作用户在本轮亲口确认。外部 AI 的说法可能是推测或过时信息，只能提出带来源的候选；原文没有依据时不要补写。
+- import 模式若同时给出用户本轮原话和多份资料，原话只用于判断资料是否确实描述用户本人，不得在本次 import 中另提 user_statement。每条理解的 materialRef 必须逐字复制它实际依据资料的 M1、M2 等短引用；不能确定资料与用户本人有关、不能确定具体来源，或资料只是在谈第三人时，不要提出该理解。
 - 对话导出材料会明确标出“用户发言”。可以从这些发言理解用户，但仍按 material 处理；外部 AI 的回复、系统提示、工具输出、密钥和账号令牌不得成为用户事实。
 - 用户亲口明确说自己 → origin=user_statement；来自资料 → material；其余推断 → inference。
 - 每条 text 写一条当前理解，不要把整份资料糊成一条。
@@ -71,6 +72,12 @@ function asProposal(raw: unknown): ModelUnderstandingProposal | null {
     aboutUser,
     origin: originOf(row.origin),
   };
+  if (typeof row.materialRef === 'string' && row.materialRef.trim()) {
+    proposal.materialRef = row.materialRef.trim().slice(0, 24);
+  }
+  if (typeof row.materialName === 'string' && row.materialName.trim()) {
+    proposal.materialName = row.materialName.trim().slice(0, 260);
+  }
   if (typeof row.excerpt === 'string' && row.excerpt.trim()) {
     proposal.excerpt = row.excerpt.trim().slice(0, 400);
   }

@@ -10,7 +10,7 @@
   if (defaultAvatar) defaultAvatar.src = new URL('assets/brand-mark.svg', rendererScriptUrl || document.baseURI).href;
   const CURRENT_ORDER = ['about_me', 'goals', 'preferences', 'boundaries'];
   const GROUP_TITLE = {
-    learning: '最近新增',
+    learning: '新认识（待确认）',
     about_me: '关于我',
     goals: '关心与目标',
     preferences: '偏好与判断',
@@ -944,12 +944,12 @@
     }
     if (summary) {
       const pending = recent.filter((item) => item.canConfirm).length + current.filter((item) => item.canConfirm).length;
-      const parts = [`已形成 ${current.length} 条当前认知`, `最近新增 ${recent.length} 条`];
+      const parts = [`已形成 ${current.length} 条当前认知`, `待确认的新认识 ${recent.length} 条`];
       if (pending) parts.push(`${pending} 条待你确认`);
       if (sources.length) parts.push(`${sources.length} 个来源`);
       summary.textContent = parts.join(' · ');
     }
-    appendSection(body, '最近它又了解了你这些', recent, 'ds-group-recent');
+    appendSection(body, '新发现，等待你确认', recent, 'ds-group-recent');
     appendRecognitionGrid(body, groups);
     const openBtn = $('btn-ds-open-ledger');
     if (openBtn) openBtn.hidden = recent.length + current.length === 0;

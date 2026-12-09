@@ -57,6 +57,10 @@ export interface ModelUnderstandingProposal {
   facet: DigitalSelfFacet;
   aboutUser: boolean;
   origin: DigitalSelfOrigin;
+  /** 多资料批量判断时回指 runtime 给出的短引用；只用于机械绑定来源，不持久化。 */
+  materialRef?: string;
+  /** 资料学习时由模型回指本轮给出的精确资料名；runtime 会校验，不直接信任。 */
+  materialName?: string;
   excerpt?: string;
   /** 模型判断：是否值得进入长期数字之我。false 时 runtime 不写入 current。 */
   lasting?: boolean;

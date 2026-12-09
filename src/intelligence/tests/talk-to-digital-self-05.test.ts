@@ -43,6 +43,29 @@ const learnChat: DigitalSelfChatFn = async ({ messages }) => {
 
   if (mode === 'import') {
     const understandings: unknown[] = [];
+    if (/本人长期从事商业投资研究/.test(input)) {
+      understandings.push({
+        text: '资料称用户长期从事商业投资研究',
+        facet: 'context',
+        aboutUser: true,
+        origin: 'material',
+        materialRef: 'M1',
+        lasting: true,
+        excerpt: '本人长期从事商业投资研究',
+      });
+    }
+    if (/资料中的重要合作边界/.test(input)) {
+      understandings.push({
+        text: '资料称用户不接受高风险对外承诺',
+        facet: 'boundaries',
+        aboutUser: true,
+        origin: 'material',
+        materialRef: 'M1',
+        lasting: true,
+        isBoundary: true,
+        mustAsk: true,
+      });
+    }
     if (/工程安全类外部合作我不参与/.test(input) || /不参与任何工程/.test(input)) {
       const oral = find(/低风险|可以提供/);
       understandings.push({
@@ -344,6 +367,90 @@ test('G：明确长期偏好可以沉淀', async () => {
     await bus.invoke('talk', { text: '我不会写代码。以后不要让我理解 IT 技术问题，用大白话和我沟通技术问题。' });
     const view = (await bus.invoke('digitalSelf', { action: 'read' })).view;
     assert.ok(view.groups.preferences.some((item) => /大白话/.test(item.text) && /IT/.test(item.text)));
+  } finally {
+    await runtime.stop();
+  }
+});
+
+test('H：Talk 新附本人资料由模型判断后形成带来源候选，第三方资料不进入数字之我', async () => {
+  const root = await tempDir('h');
+  const pkg = path.join(root, 'pkg');
+  const ownResume = path.join(root, '我的简历.md');
+  const thirdPartyResume = path.join(root, '他人简历.md');
+  await fs.writeFile(ownResume, '本人长期从事商业投资研究，并持续关注人工智能产业。', 'utf8');
+  await fs.writeFile(thirdPartyResume, '李四长期从事建筑设计，与当前用户无关。', 'utf8');
+  const runtime = createDigitalMeRuntime({
+    documentCapability: 'fake',
+    registerOpenAiStub: false,
+    digitalSelfChat: learnChat,
+    talkChat: echoTalk,
+    talkProfessionals: [],
+  });
+  const bus = createCommandBus(runtime);
+  try {
+    await bus.invoke('subject.createPackage', { displayName: '学习主体', targetDir: pkg });
+    const talked = await bus.invoke('talk', {
+      text: '请结合我自己的简历处理这项申请；另一份只是比较材料。',
+      contextPaths: [ownResume, thirdPartyResume],
+    });
+    const copy = talked.view.turns.map((turn) => turn.text).join('\n');
+    assert.match(copy, /已从本轮资料发现 1 条可能值得长期保留的新信息/);
+
+    const overview = await bus.invoke('subject.getOverview', {});
+    const stored = await readDigitalSelf(pkg, overview.subjectId, new Date().toISOString());
+    const materialItems = liveUnderstandings(stored).filter((item) => item.provenance.origin === 'material');
+    assert.equal(materialItems.length, 1);
+    assert.match(materialItems[0]?.text || '', /商业投资研究/);
+    assert.equal(materialItems[0]?.status, 'candidate');
+    assert.equal(materialItems[0]?.provenance.materialName, '我的简历.md');
+    assert.equal(JSON.stringify(stored).includes('李四'), false);
+
+    const sourceFiles = await fs.readdir(path.join(pkg, 'digital-self', 'sources'));
+    assert.equal(sourceFiles.length, 1);
+
+    await bus.invoke('talk', {
+      text: '继续处理。',
+      contextPaths: [ownResume, thirdPartyResume],
+    });
+    const after = await readDigitalSelf(pkg, overview.subjectId, new Date().toISOString());
+    assert.equal(
+      liveUnderstandings(after).filter((item) => item.provenance.origin === 'material').length,
+      1,
+    );
+  } finally {
+    await runtime.stop();
+  }
+});
+
+test('I：资料中的敏感或冲突候选留待确认，但不打断当前任务', async () => {
+  const root = await tempDir('i');
+  const pkg = path.join(root, 'pkg');
+  const material = path.join(root, '边界说明.md');
+  await fs.writeFile(material, '资料中的重要合作边界：不接受高风险对外承诺。', 'utf8');
+  const runtime = createDigitalMeRuntime({
+    documentCapability: 'fake',
+    registerOpenAiStub: false,
+    digitalSelfChat: learnChat,
+    talkChat: echoTalk,
+    talkProfessionals: [],
+  });
+  const bus = createCommandBus(runtime);
+  try {
+    await bus.invoke('subject.createPackage', { displayName: '学习主体', targetDir: pkg });
+    const talked = await bus.invoke('talk', {
+      text: '请先继续完成当前整理任务。',
+      contextPaths: [material],
+    });
+    const assistant = talked.view.turns.filter((turn) => turn.role === 'assistant').at(-1)?.text || '';
+    assert.match(assistant, /好，我记下了，我们继续/);
+    assert.doesNotMatch(assistant, /先跟你确认/);
+    assert.match(assistant, /其中 1 条有冲突或较敏感，等待你确认/);
+    const view = (await bus.invoke('digitalSelf', { action: 'read' })).view;
+    assert.ok(
+      view.groups.learning.some(
+        (item) => /高风险对外承诺/.test(item.text) && item.confirmationLabel === '需要你确认',
+      ),
+    );
   } finally {
     await runtime.stop();
   }

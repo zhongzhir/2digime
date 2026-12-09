@@ -240,14 +240,26 @@ export function applyImportProposals(
   proposals: ModelUnderstandingProposal[],
   now: string,
   materialName: string,
+  allowedMaterialNames?: readonly string[],
 ): ApplyResult {
   let asked = false;
+  const allowed = allowedMaterialNames ? new Set(allowedMaterialNames) : null;
   for (const proposal of proposals) {
     if (!proposal.aboutUser) continue;
     if (proposal.lasting === false) continue;
     const text = normalizeUnderstandingText(proposal.text);
     if (!text) continue;
     if (live(self).some((item) => sameText(item.text, text))) continue;
+
+    const proposalMaterialName = allowed
+      ? proposal.materialName && allowed.has(proposal.materialName)
+        ? proposal.materialName
+        : allowed.size === 1
+          ? [...allowed][0]
+          : undefined
+      : materialName;
+    // 多资料自动学习必须能机械追溯到具体来源；模型没有精确回指时宁可不写。
+    if (!proposalMaterialName) continue;
 
     const conflict = findLive(self, proposal.conflictsWithId);
     const mustAsk =
@@ -262,7 +274,7 @@ export function applyImportProposals(
       actor: 'model',
       now,
       ...(proposal.excerpt ? { excerpt: proposal.excerpt } : {}),
-      materialName,
+      materialName: proposalMaterialName,
       ...(conflict && conflict.status === 'current' ? { conflictsWithId: conflict.id } : {}),
     });
     pushUnderstanding(self, item);

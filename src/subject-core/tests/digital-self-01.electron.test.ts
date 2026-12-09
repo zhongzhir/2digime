@@ -159,7 +159,7 @@ test('Electron：数字之我最小闭环 10 项真实验收', { timeout: 240_00
       const h2 = group && group.querySelector('h2');
       return (h2 && h2.textContent) || '';
     })()`);
-    assert.equal(lisiGroup, '最近它又了解了你这些');
+    assert.equal(lisiGroup, '新发现，等待你确认');
     assert.equal(afterConflict.filter((text) => text.includes('张三')).length, 1);
     await saveEvidence('08-conflict-lisi', first.page);
 

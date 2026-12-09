@@ -2,11 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { MAX_EXTRACT_CHARS, extractFile, extractFolder } from '../extract';
 import { contentDigest } from '../digest';
 import { buildDocxFromMarkdown } from '../export';
 import { writeZip } from '../zip';
 import { buildMinimalPdf, makeTempDir } from './helpers';
+
+// MIT licensed fixture from morungos/node-word-extractor test11.doc, gzip + base64 encoded.
+const LEGACY_DOC_GZIP_BASE64 =
+  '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';
 
 test('txt 与 md 抽取', async () => {
   const dir = await makeTempDir('extract-text');
@@ -30,6 +35,23 @@ test('docx 抽取包含表格单元格文字', async () => {
   assert.equal(outcome.status, 'ok');
   assert.match(outcome.text as string, /张元林/);
   assert.match(outcome.text as string, /示例大学/);
+});
+
+test('旧版 OLE .doc 可提取中文正文，文件超过 1MB 也不退回纯文本通道', async () => {
+  const dir = await makeTempDir('extract-legacy-doc');
+  const fixture = gunzipSync(Buffer.from(LEGACY_DOC_GZIP_BASE64, 'base64'));
+  const docPath = path.join(dir, 'legacy.doc');
+  await fs.writeFile(docPath, fixture);
+  const outcome = await extractFile(docPath);
+  assert.equal(outcome.status, 'ok');
+  assert.match(outcome.text as string, /这是一个用来测试nodejs解析Word文档/);
+  assert.match(outcome.text as string, /This is a test for parsing the Word file/);
+
+  const largePath = path.join(dir, 'legacy-large.doc');
+  await fs.writeFile(largePath, Buffer.concat([fixture, Buffer.alloc(1_100_000 - fixture.length)]));
+  const large = await extractFile(largePath);
+  assert.equal(large.status, 'ok');
+  assert.match(large.text as string, /这是一个用来测试nodejs解析Word文档/);
 });
 
 test('docx 抽取(经导出器往返)', async () => {

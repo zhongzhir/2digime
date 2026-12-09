@@ -148,6 +148,7 @@ export type TalkLearnResult = {
   asked: boolean;
   askHint?: string;
   goalUpdate?: { request?: string; revoke?: boolean } | undefined;
+  learningReceipt?: string;
 };
 
 export class TalkService {
@@ -167,6 +168,7 @@ export class TalkService {
       text: string,
       taskContext?: string,
       signal?: AbortSignal,
+      materialPaths?: string[],
     ) => Promise<TalkLearnResult>,
     private readonly resolveContentSeek?: (pkg: TalkPackageRef, query: string) => Promise<string>,
     private readonly requestFolderAccess?: (input: { path: string; label: string }) => Promise<boolean>,
@@ -532,12 +534,15 @@ export class TalkService {
     if (!this.chat) {
       return { view: projectView(thread, NO_MODEL_NOTICE) };
     }
+    const attachedNow = (input.contextPaths || []).map((item) => String(item || '').trim()).filter(isExistingFile);
+    thread.materialPaths = [...new Set([...(thread.materialPaths || []), ...attachedNow])];
     let confirmHint: string | undefined;
+    let learningReceipt: string | undefined;
     let goalReceipt: string | undefined;
     let learnedGoalUpdate: TalkLearnResult['goalUpdate'];
     // DIGITAL_SELF_LEARNING_BLOCKS_TALK = YES
     // 每个 Talk turn 在真正 Talk 前同步调用 Digital Self interpret。本轮不改成异步。
-    if (spoken && requestOrigin === 'owner' && this.learnFromUtterance) {
+    if ((spoken || attachedNow.length) && requestOrigin === 'owner' && this.learnFromUtterance) {
       try {
         const learned = await this.learnFromUtterance(
           spoken,
@@ -545,9 +550,11 @@ export class TalkService {
             ? JSON.stringify({ originalRequest: thread.discoveryGoal.originalRequest, currentRequest: thread.discoveryGoal.request, scope: thread.discoveryGoal.scope })
             : undefined,
           externalSignal || undefined,
+          attachedNow,
         );
         learnedGoalUpdate = learned.goalUpdate;
         if (learned.asked && learned.askHint) confirmHint = learned.askHint;
+        learningReceipt = learned.learningReceipt;
       } catch {
         if (externalSignal?.aborted) {
           thread.turns.push({ id: 'turn_' + randomUUID(), at: now, role: 'user', text });
@@ -582,8 +589,6 @@ export class TalkService {
     } catch {
       selfContext = '读取数字之我失败。不得解释为不了解用户，也不要编造本人事实。';
     }
-    const attachedNow = (input.contextPaths || []).map((item) => String(item || '').trim()).filter(isExistingFile);
-    thread.materialPaths = [...new Set([...(thread.materialPaths || []), ...attachedNow])];
     const materialBlock = await attachedMaterialBlock(thread.materialPaths);
     if (materialBlock) selfContext = `${selfContext}\n\n${materialBlock}`;
     const directives = await listContentPreferences(pkg.rootDir);
@@ -803,10 +808,19 @@ export class TalkService {
       const idx = turnSignals.lastIndexOf(ac.signal);
       if (idx >= 0) turnSignals.splice(idx, 1);
     }
+    if (learningReceipt) appendLearningReceipt(next, learningReceipt);
     if (next.threadId !== threadId) next.threadId = threadId;
     await writeThread(pkg.rootDir, next);
     return { view: projectView(next, timeoutNotice, outcome) };
   }
+}
+
+function appendLearningReceipt(thread: TalkThread, receipt: string): void {
+  const text = receipt.trim();
+  if (!text) return;
+  const last = thread.turns[thread.turns.length - 1];
+  if (!last || last.role !== 'assistant' || last.text.includes(text)) return;
+  last.text = `${last.text.trim()}\n\n${text}`;
 }
 
 const MATERIAL_FILE_CHARS = 4000;

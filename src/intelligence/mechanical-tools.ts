@@ -1540,6 +1540,17 @@ export async function runReadFile(auth: AuthorizedFs, rawArgs: string): Promise<
       extractTruncated: outcome.truncated === true,
     });
   }
+  const ext = path.extname(resolved.abs).toLowerCase();
+  if (['.doc', '.docx', '.pptx', '.pdf'].includes(ext)) {
+    return JSON.stringify({
+      actualSuccess: false,
+      ok: false,
+      capabilityId: 'read_file',
+      coverage: 'failed',
+      path: resolved.abs,
+      failureReason: outcome.warning || '没能从这个文档中抽出可读正文。',
+    });
+  }
   const asText = await tryReadAuthorizedText(resolved.abs);
   if (asText.ok) {
     return readSlicePayload({

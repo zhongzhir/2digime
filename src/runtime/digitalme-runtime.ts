@@ -3674,20 +3674,49 @@ export class DigitalMeRuntime {
               }),
           };
         },
-        async (text, taskContext, signal) => {
-          const learned = await this.getDigitalSelfService().invoke(
-            { action: 'tell', text },
-            taskContext,
-            signal,
-          );
-          if (!learned.view.asked) return { asked: false, ...(learned.goalUpdate ? {goalUpdate:learned.goalUpdate} : {}) };
+        async (text, taskContext, signal, materialPaths) => {
+          const learned = await this.getDigitalSelfService().learnFromTalk({
+            text,
+            ...(materialPaths?.length ? { materialPaths } : {}),
+            ...(taskContext ? { taskContext } : {}),
+            ...(signal ? { signal } : {}),
+          });
+          const receiptParts: string[] = [];
+          if (learned.materialCandidateCount > 0) {
+            receiptParts.push(
+              `已从本轮资料发现 ${learned.materialCandidateCount} 条可能值得长期保留的新信息，已放入“数字之我”等待核对，尚未作为已确认事实。`,
+            );
+            if (learned.materialNeedsAskCount > 0) {
+              receiptParts.push(`其中 ${learned.materialNeedsAskCount} 条有冲突或较敏感，等待你确认。`);
+            }
+          }
+          if (learned.materialFailureCount > 0) {
+            receiptParts.push(`另有 ${learned.materialFailureCount} 份资料未能完整用于持续学习，未成功理解的部分没有写入“数字之我”。`);
+          }
+          const learningReceipt = receiptParts.join('');
           const pending = learned.view.groups.learning
-            .filter((item) => item.confirmationLabel === '需要你确认')
+            .filter(
+              (item) =>
+                item.confirmationLabel === '需要你确认' &&
+                !item.sourceLabel.startsWith('来自资料'),
+            )
             .map((item) => item.text)
             .filter(Boolean);
-          return pending.length
-            ? { asked: true, askHint: pending.join('；'), goalUpdate: learned.goalUpdate }
-            : { asked: true, goalUpdate: learned.goalUpdate };
+          // 资料中的冲突或敏感项留在数字之我页等待确认，不打断当前任务。
+          // 只有用户本轮亲口表达仍存在歧义时，才在 Talk 中立即追问。
+          if (!pending.length) {
+            return {
+              asked: false,
+              ...(learned.goalUpdate ? { goalUpdate: learned.goalUpdate } : {}),
+              ...(learningReceipt ? { learningReceipt } : {}),
+            };
+          }
+          return {
+            asked: true,
+            askHint: pending.join('；'),
+            goalUpdate: learned.goalUpdate,
+            ...(learningReceipt ? { learningReceipt } : {}),
+          };
         },
         async (pkg, query) => {
           const items = await this.loadDiscoverItems(pkg.rootDir);

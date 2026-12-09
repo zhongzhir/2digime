@@ -4,6 +4,25 @@ import pdfParse = require('pdf-parse/lib/pdf-parse.js');
 import { contentDigest, normalizeText } from './digest';
 import { readZipEntries } from './zip';
 
+interface ExtractedWordDocument {
+  getBody(): string;
+  getHeaders(options?: { includeFooters?: boolean }): string;
+  getFooters(): string;
+  getFootnotes(): string;
+  getEndnotes(): string;
+  getAnnotations(): string;
+  getTextboxes(options?: { includeHeadersAndFooters?: boolean; includeBody?: boolean }): string;
+}
+
+interface WordExtractorInstance {
+  extract(source: string | Buffer): Promise<ExtractedWordDocument>;
+}
+
+type WordExtractorConstructor = new () => WordExtractorInstance;
+
+// word-extractor 是纯 Node 的成熟解析器，专门补足旧 OLE .doc；不要求安装 Word/LibreOffice。
+const WordExtractor = require('word-extractor') as WordExtractorConstructor;
+
 /**
  * 文件与文件夹抽取(P1.1 §5)。
  * - 每个条目独立结果 ok/warning;单文件失败不终止整体;
@@ -17,6 +36,7 @@ export const SUPPORTED_EXTENSIONS = [
   '.txt',
   '.md',
   '.markdown',
+  '.doc',
   '.docx',
   '.pdf',
   '.pptx',
@@ -76,6 +96,9 @@ export async function extractFile(filePath: string): Promise<ExtractionOutcome> 
       case '.htm':
         rawText = htmlToReadableText(await fs.readFile(filePath, 'utf8'));
         break;
+      case '.doc':
+        rawText = await extractLegacyDocText(await fs.readFile(filePath));
+        break;
       case '.docx':
         rawText = extractDocxText(await fs.readFile(filePath));
         break;
@@ -105,6 +128,22 @@ export async function extractFile(filePath: string): Promise<ExtractionOutcome> 
   } catch (error) {
     return warningOutcome(filePath, `无法读取: ${(error as Error).message}`);
   }
+}
+
+async function extractLegacyDocText(fileBytes: Buffer): Promise<string> {
+  const document = await new WordExtractor().extract(fileBytes);
+  const sections = [
+    document.getBody(),
+    document.getHeaders({ includeFooters: false }),
+    document.getFooters(),
+    document.getFootnotes(),
+    document.getEndnotes(),
+    document.getAnnotations(),
+    document.getTextboxes({ includeHeadersAndFooters: false }),
+  ]
+    .map((section) => normalizeText(String(section || '')).trim())
+    .filter((section, index, all) => section.length > 0 && all.indexOf(section) === index);
+  return sections.join('\n\n');
 }
 
 /**
